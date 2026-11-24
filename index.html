@@ -1343,7 +1343,7 @@ window.dash = (() => {
           const BI = WP.baseInicial || {};
           const cntBase = (w) => (BI[w] !== undefined ? BI[w] : contratos.filter((x) => enBase(x, w)).length);   // directo de dim_accounts (como tu query)
           const baseN = tipo === 'wave' ? cntBase(wave) : Array.from(ondas).reduce((a, w) => a + cntBase(w), 0);
-          const sigue = act.length;   // activos hoy en esa wave (dim_accounts)
+          const sigue = base.filter((x) => x.estado !== 'inactivo' && (tipo === 'wave' ? x.wave === wave : ondas.has(x.wave))).length;   // de la base inicial (target), los que hoy siguen activos en esa wave
           const inact = Math.max(0, baseN - sigue);   // de la base inicial, los que hoy no están activos en esa wave (incluye los que no vienen en la query)
           // bulk_setup sin pre-crear: en el target pero no en dim_accounts (mail duplicado u otro error)
           const sinCuenta = base.filter((x) => x.estado === 'inactivo' && Number(x.en_dim_pj) === 0);

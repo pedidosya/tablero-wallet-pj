@@ -164,7 +164,7 @@ function doGet() {
  *  - Viaja comprimida (gzip, ~10 veces más chica) y se guarda en CacheService (más rápido que leer Drive).
  *  - Solo si tiene más de PAYLOAD_MAX minutos (el activador no corrió) se rearma en la visita.
  *  crudo = true: sin comprimir (navegadores viejos sin DecompressionStream). */
-const VERSION_CODIGO = '2026-11-20g';   // si cambia el código, la respuesta guardada no sirve y se rearma
+const VERSION_CODIGO = '2026-11-23a';   // si cambia el código, la respuesta guardada no sirve y se rearma
 const PAYLOAD_MIN = 10;    // cada cuánto la rearma el activador (refrescarPayload)
 const PAYLOAD_MAX = 60;    // más vieja que esto: se rearma en la visita
 const PL_CHUNK = 90000;    // CacheService: hasta 100 KB por valor
@@ -384,7 +384,7 @@ function actualizarBillings() {
     } catch (e) { console.warn('No se pudieron contar los flows de digital_account: ' + e.message); }
     try {
       cache.grand_total = leerGrandTotal_(); cache.creadas_dim = leerGrandTotal_.creadas || null;
-      console.log('Base inicial / grand total (digital_account, flow): ' + JSON.stringify(cache.grand_total));
+      console.log('Grand total (digital_account, flow): ' + JSON.stringify(cache.grand_total));
       console.log('Wallets creadas por wave (digital_account status OK): ' + JSON.stringify(cache.creadas_dim));
     }
     catch (e) { console.warn('No se pudo contar el grand total en dim_accounts: ' + e.message); }
@@ -398,11 +398,11 @@ function actualizarBillings() {
       baseCnt[w] = (baseCnt[w] || 0) + 1;
       if (!enQuery[b]) (fueraQuery[w] = fueraQuery[w] || []).push(b);
     }));
-    cache.base_inicial = cache.grand_total ? Object.assign({}, cache.grand_total) : baseCnt;   // base inicial = dim_accounts (ya no el target)
+    cache.base_inicial = baseCnt;   // base inicial = dim_accounts_target_pj (COUNT DISTINCT billing por wave, cualquier carga)
     // sin pre-crear = en el target pero no en dim_accounts (no vienen en la query): por wave, separando los de "otro error"
     cache.sin_crear = {};
     Object.keys(fueraQuery).forEach((w) => { const l = fueraQuery[w]; const otro = l.filter((b) => BULK_OTRO_ERROR[b]).length; cache.sin_crear[w] = { otro: otro, resto: l.length - otro }; });
-    console.log('Base del target (solo referencia, ya no es la base inicial): ' + JSON.stringify(baseCnt));
+    console.log('Base inicial (dim_accounts_target_pj): ' + JSON.stringify(baseCnt));
     console.log('Del target pero no en dim_accounts (no van en el tablero; cuentan como inactivos / sin pre-crear): ' + JSON.stringify(Object.fromEntries(Object.entries(fueraQuery).map(([w, l]) => [w, l.length + (l.length <= 10 ? ' → ' + l.join(', ') : '')]))));
     let nAct = 0; const porWave = {};
     const enFilas = {};
