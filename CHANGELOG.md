@@ -2,7 +2,8 @@
 
 | Fecha | Qué cambió |
 | --- | --- |
-| 03/12 | No elegible: billing sin locales en ON_LINE ni RETENTION. Columna no_elegible en bq_tablero (parte 4); Code.gs 2026-12-03w lo saca de los conteos (si no tiene wallet); etiqueta en la Lista |
+| 03/12 | Care (Code.gs 2026-12-03x): un caso abierto en Hero manda sobre análisis viejos cerrados (ej.: CUIT 30715074113, ON HOLD escalado partner, se veía cerrado fallido) |
+| 03/12 | Elegibilidad: columna nueva en la Lista y el Excel (Elegible / No elegible = ningún local en ON_LINE ni RETENTION). Solo informativa, siguen contando. Columna no_elegible en bq_tablero (parte 4) |
 | 03/12 | Lista de seguimiento (por billing y por partner): CUIT en rojo si el billing está en money retention. Solo Index.html |
 | 03/12 | bq_tablero en 5 partes explicadas (lista, fechas, paso actual, fila por billing, contexto) + queries de prueba por parte |
 | 03/12 | Repo armado: README, docs, queries y apps-script |

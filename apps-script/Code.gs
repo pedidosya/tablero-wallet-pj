@@ -128,7 +128,7 @@ function actualizarBillingsHorario() {
  *  - Viaja comprimida (gzip, ~10 veces más chica) y se guarda en CacheService (más rápido que leer Drive).
  *  - Solo si tiene más de PAYLOAD_MAX minutos (el activador no corrió) se rearma en la visita.
  *  crudo = true: sin comprimir (navegadores viejos sin DecompressionStream). */
-const VERSION_CODIGO = '2026-12-03w';   // si cambia el código, la respuesta guardada no sirve y se rearma
+const VERSION_CODIGO = '2026-12-03x';   // si cambia el código, la respuesta guardada no sirve y se rearma
 const PAYLOAD_MIN = 10;    // cada cuánto la rearma el activador (refrescarPayload)
 const PAYLOAD_MAX = 60;    // más vieja que esto: se rearma en la visita
 const PL_CHUNK = 90000;    // CacheService: hasta 100 KB por valor
@@ -1377,12 +1377,12 @@ function transformar_(r) {
   for (let i = f2.length - 2; i >= 0; i--) f2[i] = f2[i] ? minFecha_(f2[i], f2[i + 1]) : f2[i + 1];
   if (!f('fecha_14_magic_link')) f2[0] = null;   // sin ML no se mide el primer tramo
   const seg = { HO: 'High', LO: 'Medium', Z: 'Zombie' }[r.ho_lo_z] || '';
-  // No elegible: ningún local en ON_LINE ni RETENTION (columna no_elegible de bq_tablero). Sin wallet creada, sale de los conteos como inactivo.
-  const noEleg = (r.no_elegible === true || String(r.no_elegible).toLowerCase() === 'true') && n !== 17;
+  // Elegibilidad: no elegible = ningún local en ON_LINE ni RETENTION (columna no_elegible de bq_tablero). Es solo una columna: sigue contando.
+  const noEleg = r.no_elegible === true || String(r.no_elegible).toLowerCase() === 'true';
   const ids = String(r.partner_ids || r.partner_id || '').split(',').map((s) => s.trim()).filter(String);
   return {
     billing_id: String(r.billing_id), rut: r.rut ? String(r.rut) : '', razon_social: r.razon_social || '',
-    wave: wave, wave_dim_account: r.Wave || '', estado: noEleg ? 'inactivo' : (r.estado || ''), no_elegible: noEleg ? 'SI' : 'NO', grupo: grupo_(wave),
+    wave: wave, wave_dim_account: r.Wave || '', estado: r.estado || '', no_elegible: noEleg ? 'SI' : 'NO', elegibilidad: noEleg ? 'No elegible' : 'Elegible', grupo: grupo_(wave),
     diagnostico: r.diagnostico || '',
     // onboarding completed sin wallet (cuenta IN_PROCESS): cuándo completó el onboarding y motivo del KYC (journal_activity)
     onb_completed_at: r.onb_completed_at || (f('fecha_18_onboarding_completed') ? String(f('fecha_18_onboarding_completed')).replace('T', ' ').slice(0, 19) : ''),
@@ -1559,7 +1559,7 @@ function completarConHero_(care, hero, contratos, porBilling) {
     const h = hero.b[String(r.billing_id)] || hero.c[cuit]; if (!h) return;
     const key = porBilling ? String(r.billing_id) : cuit; if (!key) return;
     const c = care[key];
-    if (c && c.fuente !== 'Hero Care' && (c.fecha || '') > (h.fecha || '')) return;   // el análisis viejo es más nuevo que el caso de Hero
+    if (c && c.fuente !== 'Hero Care' && !h.abierto && (c.fecha || '') > (h.fecha || '')) return;   // el análisis viejo es más nuevo que el caso de Hero (un caso abierto en Hero siempre manda)
     const hist = ((c && c.hist) || []).filter((x) => !x.ticket || String(x.ticket) !== String(h.ticket)).concat(h.estado ? [h] : []);
     care[key] = Object.assign({}, h, { n: hist.length || 1, hist, fuente: 'Hero Care' });
     if (c) info.reemplazados++; else info.agregados++;
@@ -1620,7 +1620,9 @@ function agregarCare_(rows, care, porBilling) {
     // análisis que vale para el billing: el aprobado / rechazado más próximo al magic link (el último antes del ML;
     // si no hay ninguno antes, el más cercano después). Sin ML: el último análisis del CUIT.
     let c = c0;
-    if (c0 && c0.hist && c0.hist.length && r.fp_ml) {
+    if (c0 && c0.fuente === 'Hero Care' && c0.abierto) {
+      c = c0;   // caso abierto en Hero (ON HOLD...): sigue en Care, no se toma un cierre viejo del historial
+    } else if (c0 && c0.hist && c0.hist.length && r.fp_ml) {
       const ml = fechaMs_(r.fp_ml);
       const antes = c0.hist.filter((h) => fechaMs_(h.ultima) <= ml).sort((a, b) => fechaMs_(b.ultima) - fechaMs_(a.ultima));
       const cerca = antes.length ? antes[0] : c0.hist.slice().sort((a, b) => Math.abs(fechaMs_(a.ultima) - ml) - Math.abs(fechaMs_(b.ultima) - ml))[0];

@@ -622,7 +622,7 @@ window.dash = (() => {
   .wp-ht tr.r-enf td { padding-top: 3px; padding-bottom: 3px; }
   .wp-enf { display: inline-block; border-radius: 999px; padding: 1px 7px; font-weight: 800; white-space: nowrap; }
   .wp-enf-mr { background: #E5334F; color: #fff; }
-  .wp-noeleg-tag { background: #F3F4F6; color: #4B5563; border: 1px solid #D1D5DB; border-radius: 999px; padding: 0 6px; font-size: .85em; font-weight: 700; white-space: nowrap; }
+  .wp-noeleg { color: #6B7280; font-weight: 700; }   /* columna Elegibilidad: No elegible */
   .wp-mr-cuit { background: #FDECEC; color: #B91C1C; font-weight: 700; }   /* CUIT en money retention */
   .wp-enf-fut { background: #FFF1D6; color: #8A5200; border: 1px solid #F2B84B; }
   .wp-enf-pro { background: color-mix(in srgb, #7C3AED 12%, transparent); color: #6D28D9; }
@@ -1073,7 +1073,7 @@ window.dash = (() => {
   <div class="wp-pane" data-pane="lista" hidden>
   <section class="wp-card" id="lista">
     <h2 class="wp-h2">Lista de seguimiento</h2>
-    <p class="wp-note">Mostrando <b data-draw="lcount">—</b> <span class="wp-u-b">contratos (billings)</span><span class="wp-u-p" hidden>partners de contratos</span> de <b data-draw="scope_name">—</b> · <b data-draw="est_name">—</b>, ordenados por órdenes del último mes cerrado (oct). <span class="wp-mr-cuit" style="padding:0 4px;border-radius:4px">CUIT en rojo</span> = en money retention. <span class="wp-noeleg-tag">No elegible</span> = ningún local en ON_LINE ni RETENTION: no cuenta en el tablero (se ve en Estado: Inactivos). El botón descarga exactamente esta lista.</p>
+    <p class="wp-note">Mostrando <b data-draw="lcount">—</b> <span class="wp-u-b">contratos (billings)</span><span class="wp-u-p" hidden>partners de contratos</span> de <b data-draw="scope_name">—</b> · <b data-draw="est_name">—</b>, ordenados por órdenes del último mes cerrado (oct). <span class="wp-mr-cuit" style="padding:0 4px;border-radius:4px">CUIT en rojo</span> = en money retention. El botón descarga exactamente esta lista.</p>
     <div class="wp-tools">
       <button class="wp-btn wp-seg" data-seg="" aria-pressed="false">Todos</button>
       <button class="wp-btn wp-seg" data-seg="High" aria-pressed="false">High</button>
@@ -1108,6 +1108,7 @@ window.dash = (() => {
           <th data-field="care_contacto" title="Solo Onboarding completed sin wallet: si Care le mandó el mail para reintentar el onboarding (contact_care_pending). Sí / No / No está (el CUIT no figura en la tabla).">Contactado por Care</th>
           <th data-field="rl_dni" title="DNI del Representante Legal (legal_member). Solo para los que terminaron Care, están INCOMPLETE y tienen todos los campos del RL completos.">DNI RL</th>
           <th data-field="dni_cuit" title="¿El CUIT/CUIL del Representante Legal coincide con su DNI? (los 8 dígitos del medio del CUIT = DNI; ej.: DNI 42663100 → CUIT 23-42663100-9)">CUIT coincide con DNI</th>
+          <th data-field="elegibilidad" title="Elegible = al menos un local en ON_LINE o RETENTION · No elegible = ninguno (dim_partner.partner_status)">Elegibilidad</th>
           <th class="wp-hide-n" data-field="account_owner">AM</th>
           <th class="wp-hide-n" data-field="email">Email</th>
           <th class="wp-hide-n" data-field="telefono">Teléfono</th>
@@ -1783,7 +1784,6 @@ window.dash = (() => {
   // aprobado por Care sin magic link: alerta pasadas 24 h desde la aprobación (el ML se ve en tiempo real)
   WP.aprobSinMl48 = (r) => { if (Number(r.etapa_num) !== 12.5) return false; const h = WP.horasEstado(r); return h !== '' && h > 24; };
   WP.alertaCare = (r) => WP.careSinAnalisis48(r) || WP.aprobSinMl48(r);
-  WP.tagNoEleg = () => { const t = document.createElement('span'); t.className = 'wp-noeleg-tag'; t.textContent = 'No elegible'; t.title = 'Ningún local en ON_LINE ni RETENTION: no cuenta en el tablero'; return t; };
   WP.tagCare = () => { const t = document.createElement('span'); t.className = 'wp-care-tag'; t.textContent = 'Care'; t.title = 'Alerta para Care'; return t; };
   // Escalado del caso de Care: Compliance (Screening / Compliance, o CareTrack) · Partner / TDV
   WP.escCare = (r) => {
@@ -1926,7 +1926,7 @@ window.dash = (() => {
   document.querySelectorAll('.wp-dl').forEach((b) => b.addEventListener('click', () => {
     const isP = WP.vista() === 'partner';
     const rows = WP.pendientes(isP ? 'partners' : 'contratos');
-    const cols = (isP ? [['partner_id', 'partner_id'], ['partner_nombre', 'partner_nombre'], ['es_principal', 'es_partner_principal'], ['sales_status', 'sales_status_partner'], ['sales_comentario', 'sales_comentario'], ['tarea_cerrada', 'tarea_venta_cerrada'], ['partner_provincia', 'partner_provincia']] : [['sales_status', 'sales_status_contrato']]).concat([['billing_id', 'billing_id'], ['rut', 'cuit'], ['razon_social', 'razon_social'], ['partner_id', 'partner_id_principal'], ['partner_principal', 'partner_principal'], ['wave', 'wave_seguimiento'], ['estado', 'estado'], ['grupo', 'grupo'], ['etapa_ult', 'ultimo_estado'], ['etapa', 'estado_actual'], ['volvio_atras', 'volvio_atras'], ['care_sin_analisis', 'cerrado_fallido_sin_analisis'], ['bloque_ult', 'bloque'], ['canal_web', 'canal_web'], ['account_status', 'account_status'], ['diagnostico', 'diagnostico_motivo'], ['horas_estado', 'horas_en_el_estado'], ['alerta_care', 'alerta_care'], ['care_contacto', 'contactado_por_care'], ['rl_dni', 'dni_rl'], ['dni_cuit', 'cuit_coincide_con_dni'], ['wibond_error', 'error_wibond'], ['wibond_envio', 'fecha_envio_wibond'], ['site_case', 'site_solicitud'], ['site_paso', 'site_paso'], ['site_estado', 'site_estado'], ['segmento', 'segmento'], ['orders_sep', 'ordenes_ultimo_mes_cerrado'], ['contacto_sales', 'contactado_por_sales'], ['am_competencia', 'am_wave_x'], ['am_status', 'contacto_am'], ['am_p_pend', 'partners_am_pending'], ['am_p_cont', 'partners_am_contactado'], ['am_p_conf', 'partners_am_confirmado'], ['am_p_noint', 'partners_am_no_interesado'], ['account_owner', 'account_owner'], ['partner_zona_account', 'partner_zona_account'], ['partner_equipo', 'partner_equipo'], ['city', 'city'], ['es_multipartner', 'es_multipartner'], ['email_duplicado', 'email_duplicado'], ['email', 'email'], ['telefono', 'telefono'], ['fecha_enforcement', 'fecha_enforcement']]).filter((c) => !(isP && (c[0] === 'partner_id' && c[1] === 'partner_id_principal' || c[0] === 'partner_principal')));
+    const cols = (isP ? [['partner_id', 'partner_id'], ['partner_nombre', 'partner_nombre'], ['es_principal', 'es_partner_principal'], ['sales_status', 'sales_status_partner'], ['sales_comentario', 'sales_comentario'], ['tarea_cerrada', 'tarea_venta_cerrada'], ['partner_provincia', 'partner_provincia']] : [['sales_status', 'sales_status_contrato']]).concat([['billing_id', 'billing_id'], ['rut', 'cuit'], ['razon_social', 'razon_social'], ['partner_id', 'partner_id_principal'], ['partner_principal', 'partner_principal'], ['wave', 'wave_seguimiento'], ['estado', 'estado'], ['grupo', 'grupo'], ['etapa_ult', 'ultimo_estado'], ['etapa', 'estado_actual'], ['volvio_atras', 'volvio_atras'], ['care_sin_analisis', 'cerrado_fallido_sin_analisis'], ['bloque_ult', 'bloque'], ['canal_web', 'canal_web'], ['account_status', 'account_status'], ['diagnostico', 'diagnostico_motivo'], ['horas_estado', 'horas_en_el_estado'], ['alerta_care', 'alerta_care'], ['care_contacto', 'contactado_por_care'], ['rl_dni', 'dni_rl'], ['elegibilidad', 'elegibilidad'], ['dni_cuit', 'cuit_coincide_con_dni'], ['wibond_error', 'error_wibond'], ['wibond_envio', 'fecha_envio_wibond'], ['site_case', 'site_solicitud'], ['site_paso', 'site_paso'], ['site_estado', 'site_estado'], ['segmento', 'segmento'], ['orders_sep', 'ordenes_ultimo_mes_cerrado'], ['contacto_sales', 'contactado_por_sales'], ['am_competencia', 'am_wave_x'], ['am_status', 'contacto_am'], ['am_p_pend', 'partners_am_pending'], ['am_p_cont', 'partners_am_contactado'], ['am_p_conf', 'partners_am_confirmado'], ['am_p_noint', 'partners_am_no_interesado'], ['account_owner', 'account_owner'], ['partner_zona_account', 'partner_zona_account'], ['partner_equipo', 'partner_equipo'], ['city', 'city'], ['es_multipartner', 'es_multipartner'], ['email_duplicado', 'email_duplicado'], ['email', 'email'], ['telefono', 'telefono'], ['fecha_enforcement', 'fecha_enforcement']]).filter((c) => !(isP && (c[0] === 'partner_id' && c[1] === 'partner_id_principal' || c[0] === 'partner_principal')));
     const nombre = 'seguimiento_wallet_pj_' + (dash.params().est ? dash.params().est + '_' : '') + WP.scope().slice(2).replace(/[^A-Za-z0-9]+/g, '_') + (dash.params().mr ? '_money_retention' : '') + (isP ? '_partners' : '');
     const datos = [cols.map((c) => c[1]), ...rows.map((r) => cols.map((c) => (c[0] === 'diagnostico' ? WP.diagVis(r) : c[0] === 'horas_estado' ? WP.horasEstado(r) : c[0] === 'alerta_care' ? (WP.alertaCare(r) ? 'Sí' : '') : c[0] === 'care_contacto' ? WP.contactoCare(r) : c[0] === 'rl_dni' ? WP.rlDni(r) : c[0] === 'dni_cuit' ? WP.dniCuit(r) : r[c[0]] === null || r[c[0]] === undefined ? '' : r[c[0]])))];
     if (!window.XLSX && !b.dataset.xl) { b.dataset.xl = '1'; WP.cargarXlsx(() => b.click()); return; }   // la librería de Excel se baja recién al descargar
@@ -3439,19 +3439,19 @@ window.dash = (() => {
     const todos = WP.pendientes();
     todos.slice(0, WP.listaLim).forEach((r) => {
       const tr = document.createElement('tr');
-      [r.billing_id, r.razon_social || '', r.rut || '', r.wave, r.estado, r.etapa || '', r.canal_web ? r.canal_web + (r.site_paso ? ' · ' + r.site_paso : '') : '', r.account_status || r.cuenta_estado || '', r.segmento, WP.n(Number(r.orders_sep || 0)), WP.diagVis(r), WP.horasEstado(r), WP.contactoCare(r), WP.rlDni(r), WP.dniCuit(r), r.account_owner || '', r.email || '', r.telefono || ''].forEach((v, i) => {
+      [r.billing_id, r.razon_social || '', r.rut || '', r.wave, r.estado, r.etapa || '', r.canal_web ? r.canal_web + (r.site_paso ? ' · ' + r.site_paso : '') : '', r.account_status || r.cuenta_estado || '', r.segmento, WP.n(Number(r.orders_sep || 0)), WP.diagVis(r), WP.horasEstado(r), WP.contactoCare(r), WP.rlDni(r), WP.dniCuit(r), r.elegibilidad || '', r.account_owner || '', r.email || '', r.telefono || ''].forEach((v, i) => {
         const td = document.createElement('td');
         if (i === 2 && r.money_retention === 'SI') { td.className = 'wp-mr-cuit'; td.title = 'En money retention'; }   // CUIT en rojo: en money retention
-        if (i === 4 && r.no_elegible === 'SI') { td.className = 'wp-inact-t'; td.textContent = 'no elegible'; td.title = 'Ningún local en ON_LINE ni RETENTION: no cuenta en el tablero'; tr.append(td); return; }
         if (i === 4 && r.estado === 'inactivo') td.className = 'wp-inact-t';
-        if (i === 5) { const sp = document.createElement('span'); sp.className = 'wp-badge'; sp.textContent = v; if (v !== (r.etapa_ult || r.etapa)) sp.style.background = '#FEF3C7'; td.append(sp); if (WP.alertaCare(r)) td.append(' ', WP.tagCare()); if (r.no_elegible === 'SI') td.append(' ', WP.tagNoEleg()); tr.append(td); return; }   // estado actual (caja)
+        if (i === 5) { const sp = document.createElement('span'); sp.className = 'wp-badge'; sp.textContent = v; if (v !== (r.etapa_ult || r.etapa)) sp.style.background = '#FEF3C7'; td.append(sp); if (WP.alertaCare(r)) td.append(' ', WP.tagCare()); tr.append(td); return; }   // estado actual (caja)
         if (i === 8) td.className = 'wp-seg-' + r.segmento;
         if (i === 9) td.classList.add('r');
         if (i === 10) td.className = 'wp-diag' + (v && !/^OK|^EN PROCESO/.test(v) ? ' wp-diag-ko' : '');   // en rojo todo lo que no es OK / en proceso
         if (i === 11) { td.classList.add('r'); if (v !== '') { if (v > WP.horasLim(r)) td.classList.add('wp-diag-ko'); td.textContent = WP.n(v) + ' h'; td.title = v >= 48 ? 'Hace ' + (v / 24).toFixed(1).replace('.', ',') + ' días' : ''; } tr.append(td); return; }
         if (i === 12 && v) { td.textContent = v; if (r.care_contacto_fecha || r.care_contacto_ticket || r.care_contacto_motivo) td.title = [r.care_contacto_fecha ? 'Enviado el ' + r.care_contacto_fecha : '', r.care_contacto_ticket ? 'Ticket HC ' + r.care_contacto_ticket : '', r.care_contacto_motivo || ''].filter(Boolean).join(' · '); if (v !== 'Sí') td.className = 'wp-diag wp-diag-ko'; tr.append(td); return; }   // Contactado por Care
         if (i === 14 && /^No/.test(v)) td.className = 'wp-diag wp-diag-ko';   // CUIT y DNI inconsistentes
-        if (i >= 15) td.classList.add('wp-hide-n');
+        if (i === 15 && v === 'No elegible') td.className = 'wp-noeleg';
+        if (i >= 16) td.classList.add('wp-hide-n');
         td.textContent = v; tr.append(td);
       });
       frag.append(tr);

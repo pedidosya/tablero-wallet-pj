@@ -4,7 +4,7 @@ Dos archivos de un mismo proyecto de Apps Script, en [`apps-script/`](../apps-sc
 
 ## Code.gs
 
-Versión 2026-12-03w (~2.050 líneas). **Solo lee las 3 tablas del sheet fuente**: no tiene SQL ni consulta BigQuery por su cuenta.
+Versión 2026-12-03x (~2.050 líneas). **Solo lee las 3 tablas del sheet fuente**: no tiene SQL ni consulta BigQuery por su cuenta.
 
 ### Qué hace en cada corrida (`actualizarBillings`)
 
@@ -50,7 +50,7 @@ El filtro de wave de arriba aplica a todas las solapas.
 | Estado del contrato | Prioritarias, alertas, total de wallets de todos los flows, funnels, cajas por paso, botón de abiertos en Care |
 | Site web | Funnel del site, dónde se quedaron, errores por paso, canal de origen |
 | Wallets por día | Real vs. plan semanal y wallets creadas por día |
-| Lista de seguimiento | Una fila por billing: paso, diagnóstico, horas en el estado, etiqueta Care, contactado por Care, DNI del RL, Excel. Búsqueda por billing, razón social o CUIT (sin puntos). CUIT en rojo = en money retention; etiqueta No elegible |
+| Lista de seguimiento | Una fila por billing: paso, diagnóstico, horas en el estado, etiqueta Care, contactado por Care, DNI del RL, Excel. Búsqueda por billing, razón social o CUIT (sin puntos). CUIT en rojo = en money retention; columna Elegibilidad |
 | Funnel por día | Billings que llegaron a cada paso por día y cuánto tardaron (incluye carga de docs) |
 | AMs | Contacto y conversión por AM |
 | Diccionario | Cómo se arma cada paso y de qué tabla sale |
