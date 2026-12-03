@@ -31,7 +31,7 @@ La regla es **por billing**, mirando todos sus locales:
 | Al menos uno en `ON_LINE` o `RETENTION`, aunque otros estén en `CLOSED` | Elegible |
 | Ningún local en `dim_partner` | No elegible |
 
-Para revisar un billing en BigQuery:
+Para revisar todos: `queries/consultas/elegibilidad_detalle.sql` (billing por local) y `elegibilidad_resumen.sql` (conteo por wave). Para un billing:
 
 ```sql
 SELECT billingInfo.billing_info_id AS billing_id, partner_id, partner_name, partner_status

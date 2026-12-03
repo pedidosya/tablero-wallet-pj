@@ -55,6 +55,9 @@ queries/
     bq_tablero.sql         ← la query completa (GENERADA: es la que se pega en el sheet)
   bq_site.sql              ← query de la solapa bq_site
   bq_totales.sql           ← query de la solapa bq_totales
+  consultas/               ← queries sueltas para revisar datos (no alimentan el tablero)
+    elegibilidad_detalle.sql   ← cada billing PJ con sus locales, el estado de cada uno y si es elegible
+    elegibilidad_resumen.sql   ← cuántos billings elegibles / no elegibles por wave y con qué estados
 apps-script/
   README.md                ← cómo se publica
   Code.gs                  ← la cocina
