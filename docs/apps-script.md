@@ -4,7 +4,7 @@ Dos archivos de un mismo proyecto de Apps Script, en [`apps-script/`](../apps-sc
 
 ## Code.gs
 
-Versión 2026-12-03x (~2.050 líneas). **Solo lee las 3 tablas del sheet fuente**: no tiene SQL ni consulta BigQuery por su cuenta.
+Versión 2026-12-03y (~2.050 líneas). **Solo lee las 3 tablas del sheet fuente**: no tiene SQL ni consulta BigQuery por su cuenta.
 
 ### Qué hace en cada corrida (`actualizarBillings`)
 

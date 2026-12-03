@@ -128,7 +128,7 @@ function actualizarBillingsHorario() {
  *  - Viaja comprimida (gzip, ~10 veces más chica) y se guarda en CacheService (más rápido que leer Drive).
  *  - Solo si tiene más de PAYLOAD_MAX minutos (el activador no corrió) se rearma en la visita.
  *  crudo = true: sin comprimir (navegadores viejos sin DecompressionStream). */
-const VERSION_CODIGO = '2026-12-03x';   // si cambia el código, la respuesta guardada no sirve y se rearma
+const VERSION_CODIGO = '2026-12-03y';   // si cambia el código, la respuesta guardada no sirve y se rearma
 const PAYLOAD_MIN = 10;    // cada cuánto la rearma el activador (refrescarPayload)
 const PAYLOAD_MAX = 60;    // más vieja que esto: se rearma en la visita
 const PL_CHUNK = 90000;    // CacheService: hasta 100 KB por valor
@@ -1124,7 +1124,8 @@ function consultaX_(clave) {
 function refrescarTablasSheet_(ss) {
   SpreadsheetApp.enableBigQueryExecution();
   const ts = TABLAS_SHEET.map(([tab]) => { const sh = ss.getSheetByName(tab); return sh && sh.getDataSourceTables()[0]; });
-  ts.forEach((t) => { if (t) t.refreshData(); });
+  // syncAllColumns: si la query trae una columna nueva, el extract la suma (si no, el extract sigue solo con las columnas viejas)
+  ts.forEach((t) => { if (!t) return; try { t.syncAllColumns(); } catch (e) { console.warn('syncAllColumns: ' + e.message); } t.refreshData(); });
   ts.forEach((t, i) => {
     if (!t) return;
     const st = t.waitForCompletion(300);
@@ -1155,6 +1156,7 @@ function leerTablasSheet_(ss) {
   if (!ss || !ss.getSheetByName('bq_tablero')) return null;
   refrescarTablasSheet_(ss);
   const filas = leerTablaSheet_(ss, 'bq_tablero');
+  if (filas.length && !('no_elegible' in filas[0])) console.warn('bq_tablero no trae la columna no_elegible: todos van a salir como Elegibles. Pegá la query nueva en la tabla del sheet.');
   const d = {};
   Object.keys(TABLA_COLS).forEach((k) => {
     const { p, cols } = TABLA_COLS[k];

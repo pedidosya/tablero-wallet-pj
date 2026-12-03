@@ -89,3 +89,4 @@ La parte entre paréntesis es la de `queries/bq_tablero/partes/`.
 
 - 50.000 caracteres por celda: afecta a las columnas JSON (`sp_partners`, `hc_casos`) y a los `ids` de bq_totales (por eso van de a 3.000).
 - El Code.gs lee por encabezado: se pueden agregar columnas, no renombrar ni sacar las que usa.
+- Columnas nuevas: un extract solo trae las columnas elegidas. El Code.gs corre `syncAllColumns` al refrescar para sumarlas; a mano: clic en la tabla → Columnas → agregar.
