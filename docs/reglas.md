@@ -23,6 +23,22 @@ Números internos del Code.gs (la página puede mostrarlos renumerados, el orden
 sin ninguno, **No elegible**. La query trae la columna `no_elegible` (parte 4) y la Lista de seguimiento la muestra en la
 columna Elegibilidad (también en el Excel) y se puede filtrar con los botones Elegibles / No elegibles. Es solo informativa: los no elegibles siguen contando en el tablero.
 
+La regla es **por billing**, mirando todos sus locales:
+
+| Locales del billing (`dim_partner.partner_status`) | Elegibilidad |
+| --- | --- |
+| Todos en `CLOSED` (o cualquier estado que no sea ON_LINE ni RETENTION) | No elegible |
+| Al menos uno en `ON_LINE` o `RETENTION`, aunque otros estén en `CLOSED` | Elegible |
+| Ningún local en `dim_partner` | No elegible |
+
+Para revisar un billing en BigQuery:
+
+```sql
+SELECT billingInfo.billing_info_id AS billing_id, partner_id, partner_name, partner_status
+FROM `peya-bi-tools-pro.il_core.dim_partner`
+WHERE CAST(billingInfo.billing_info_id AS STRING) = '82114'   -- cambiar por el billing
+```
+
 ## Care: cómo se lee Hero Care
 
 Hero Care manda sobre el análisis viejo (pj_care_site). Instancias: Inicio_Análisis, Fin_PDF, Inicio_Screening,
