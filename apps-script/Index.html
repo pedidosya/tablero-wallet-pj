@@ -287,6 +287,7 @@ window.dash = (() => {
   .wp-tools { display: flex; flex-wrap: wrap; gap: var(--cds-gap-sm); align-items: center; margin-bottom: var(--cds-gap-md); }
   .wp-search { font: inherit; font-size: var(--cds-font-size-body); padding: var(--cds-pad-xs) var(--cds-pad-sm); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); background: var(--color-bg); color: var(--color-fg); min-width: min(100%, 14rem); flex: 1; }
   .wp-inact-t { color: var(--color-fg-muted); font-style: italic; }
+  .wp-cuit-mr { color: #DC2626 !important; font-weight: 700; }
   .wp-seg-High { color: #1D4ED8; font-weight: 600; }
   .wp-seg-Medium { color: var(--color-warn); font-weight: 600; }
   .wp-seg-Zombie { color: var(--color-fg-muted); font-weight: 600; }
@@ -1071,7 +1072,7 @@ window.dash = (() => {
   <div class="wp-pane" data-pane="lista" hidden>
   <section class="wp-card" id="lista">
     <h2 class="wp-h2">Lista de seguimiento</h2>
-    <p class="wp-note">Mostrando <b data-draw="lcount">—</b> <span class="wp-u-b">contratos (billings)</span><span class="wp-u-p" hidden>partners de contratos</span> de <b data-draw="scope_name">—</b> · <b data-draw="est_name">—</b>, ordenados por órdenes del último mes cerrado (oct). El botón descarga exactamente esta lista.</p>
+    <p class="wp-note">Mostrando <b data-draw="lcount">—</b> <span class="wp-u-b">contratos (billings)</span><span class="wp-u-p" hidden>partners de contratos</span> de <b data-draw="scope_name">—</b> · <b data-draw="est_name">—</b>, ordenados por órdenes del último mes cerrado (oct). <span class="wp-leg"><span class="wp-cuit-mr">CUIT en rojo</span> = en money retention.</span> El botón descarga exactamente esta lista.</p>
     <div class="wp-tools">
       <button class="wp-btn wp-seg" data-seg="" aria-pressed="false">Todos</button>
       <button class="wp-btn wp-seg" data-seg="High" aria-pressed="false">High</button>
@@ -1093,7 +1094,7 @@ window.dash = (() => {
         <thead><tr>
           <th data-field="billing_id">Billing</th>
           <th data-field="razon_social">Razón social</th>
-          <th data-field="rut">CUIT</th>
+          <th data-field="rut" title="CUIT / RUT de la cuenta. En rojo si está en money retention.">CUIT</th>
           <th data-field="wave">Wave</th>
           <th data-field="estado">Estado</th>
           <th data-field="etapa" title="Caja donde está hoy en Estado del contrato (solo cuenta el site y el contacto de MKT desde el 12/11)">Estado actual</th>
@@ -1120,7 +1121,7 @@ window.dash = (() => {
           <th data-field="partner_nombre">Partner</th>
           <th data-field="billing_id">Billing</th>
           <th data-field="razon_social">Razón social</th>
-          <th data-field="rut">CUIT</th>
+          <th data-field="rut" title="CUIT / RUT de la cuenta. En rojo si está en money retention.">CUIT</th>
           <th data-field="wave">Wave</th>
           <th data-field="etapa">Etapa</th>
           <th data-field="segmento">Segmento</th>
@@ -3404,8 +3405,10 @@ window.dash = (() => {
     (WP._lp = WP.pendientes('partners')).slice(0, WP.listaLim).forEach((r) => {
       const tr = document.createElement('tr');
       tr.dataset.key = encodeURIComponent(r.partner_id) + ',' + encodeURIComponent(r.billing_id);
+      const esMr = r.money_retention === 'SI' || r.money_retention === true || String(r.money_retention).toLowerCase() === 'si' || String(r.money_retention).toLowerCase() === 'true' || r.en_money_retention === true || String(r.en_money_retention).toLowerCase() === 'true' || r.en_money_retention === 1;
       [r.partner_id, r.partner_nombre, r.billing_id, r.razon_social || '', r.rut || '', r.wave, r.etapa, r.segmento, r.money_retention, r.sales_status, r.account_owner || '', r.sales_comentario || '', r.email || '', r.telefono || ''].forEach((v, i) => {
         const td = document.createElement('td');
+        if (i === 4 && esMr) { td.className = 'wp-cuit-mr'; td.style.color = '#DC2626'; td.style.fontWeight = '700'; td.title = 'En money retention'; }
         if (i === 7) td.className = 'wp-seg-' + r.segmento;
         if (i === 9 && WP.SC.includes(r.sales_status)) td.style.color = '#DC2626';
         if (i === 11) { td.style.maxWidth = '18rem'; td.style.whiteSpace = 'normal'; }
@@ -3435,8 +3438,10 @@ window.dash = (() => {
     const todos = WP.pendientes();
     todos.slice(0, WP.listaLim).forEach((r) => {
       const tr = document.createElement('tr');
+      const esMr = r.money_retention === 'SI' || r.money_retention === true || String(r.money_retention).toLowerCase() === 'si' || String(r.money_retention).toLowerCase() === 'true' || r.en_money_retention === true || String(r.en_money_retention).toLowerCase() === 'true' || r.en_money_retention === 1;
       [r.billing_id, r.razon_social || '', r.rut || '', r.wave, r.estado, r.etapa || '', r.canal_web ? r.canal_web + (r.site_paso ? ' · ' + r.site_paso : '') : '', r.account_status || r.cuenta_estado || '', r.segmento, WP.n(Number(r.orders_sep || 0)), WP.diagVis(r), WP.horasEstado(r), WP.contactoCare(r), WP.rlDni(r), WP.dniCuit(r), r.account_owner || '', r.email || '', r.telefono || ''].forEach((v, i) => {
         const td = document.createElement('td');
+        if (i === 2 && esMr) { td.className = 'wp-cuit-mr'; td.style.color = '#DC2626'; td.style.fontWeight = '700'; td.title = 'En money retention'; }
         if (i === 4 && r.estado === 'inactivo') td.className = 'wp-inact-t';
         if (i === 5) { const sp = document.createElement('span'); sp.className = 'wp-badge'; sp.textContent = v; if (v !== (r.etapa_ult || r.etapa)) sp.style.background = '#FEF3C7'; td.append(sp); if (WP.alertaCare(r)) td.append(' ', WP.tagCare()); tr.append(td); return; }   // estado actual (caja)
         if (i === 8) td.className = 'wp-seg-' + r.segmento;

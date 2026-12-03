@@ -128,7 +128,7 @@ function actualizarBillingsHorario() {
  *  - Viaja comprimida (gzip, ~10 veces más chica) y se guarda en CacheService (más rápido que leer Drive).
  *  - Solo si tiene más de PAYLOAD_MAX minutos (el activador no corrió) se rearma en la visita.
  *  crudo = true: sin comprimir (navegadores viejos sin DecompressionStream). */
-const VERSION_CODIGO = '2026-12-03v';   // si cambia el código, la respuesta guardada no sirve y se rearma
+const VERSION_CODIGO = '2026-12-03w';   // si cambia el código, la respuesta guardada no sirve y se rearma
 const PAYLOAD_MIN = 10;    // cada cuánto la rearma el activador (refrescarPayload)
 const PAYLOAD_MAX = 60;    // más vieja que esto: se rearma en la visita
 const PL_CHUNK = 90000;    // CacheService: hasta 100 KB por valor
@@ -1225,7 +1225,7 @@ const ETAPAS = {
 };
 const bloque_ = (n) => (n <= 2 ? 'Contacto' : n <= 6 ? 'Flujo web' : n <= 12.5 ? 'Care track' : 'En funnel');
 const limpiarWave_ = (w) => (w ? String(w).replace(/\s*\(.*\)/, '').trim().toLowerCase() : '');
-const siNo_ = (b) => (b === true || b === 'true' ? 'SI' : 'NO');
+const siNo_ = (b) => (b === true || String(b).toLowerCase() === 'true' || b === 1 || String(b).toLowerCase() === 'si' ? 'SI' : 'NO');
 
 function grupo_(wave) {
   for (const g in CONFIG.GRUPOS) if (CONFIG.GRUPOS[g].includes(wave)) return g;
