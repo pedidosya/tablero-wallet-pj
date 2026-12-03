@@ -1,0 +1,28 @@
+apps-script/Index.html
+  s_6735eb8d34fe60::t_1132b7dbcc5abc 290
+  s_6735eb8d34fe60::t_3d4ed99350bca4 3408,3411,3441,3444
+  s_6735eb8d34fe60::t_d61ebfc4d367d8 1075,1097,1124
+apps-script/Code.gs
+  s_6735eb8d34fe60::t_6e5c37455306ff 131
+  s_6735eb8d34fe60::t_de9953f544f7e4 1228
+CHANGELOG.md
+  s_6735eb8d34fe60::t_4f04d4d958813e 5
+docs/apps-script.md
+  s_6735eb8d34fe60::t_daf81b9cd7ab2c 53
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "89bcfce7c98caefeec63975f08545fd00012e6bd",
+  "prompts": {},
+  "sessions": {
+    "s_6735eb8d34fe60": {
+      "agent_id": {
+        "tool": "gemini",
+        "id": "fd0ddade-1930-4f91-aa55-3ec51aa40106",
+        "model": "gemini-3.8-flash"
+      },
+      "human_author": "edgarcorrea-belt <edgar.correa@pedidosya.com>"
+    }
+  }
+}
