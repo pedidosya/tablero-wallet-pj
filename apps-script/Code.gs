@@ -128,7 +128,7 @@ function actualizarBillingsHorario() {
  *  - Viaja comprimida (gzip, ~10 veces más chica) y se guarda en CacheService (más rápido que leer Drive).
  *  - Solo si tiene más de PAYLOAD_MAX minutos (el activador no corrió) se rearma en la visita.
  *  crudo = true: sin comprimir (navegadores viejos sin DecompressionStream). */
-const VERSION_CODIGO = '2026-12-03y';   // si cambia el código, la respuesta guardada no sirve y se rearma
+const VERSION_CODIGO = '2026-12-03z';   // si cambia el código, la respuesta guardada no sirve y se rearma
 const PAYLOAD_MIN = 10;    // cada cuánto la rearma el activador (refrescarPayload)
 const PAYLOAD_MAX = 60;    // más vieja que esto: se rearma en la visita
 const PL_CHUNK = 90000;    // CacheService: hasta 100 KB por valor
@@ -2057,4 +2057,22 @@ function agregarMailSite_(rows, mail) {
     r.mkt_contactos = m[3] || m[0] || '';   // cada día con comunicación de MKT (primer contacto del día)
   });
   return n;
+}
+
+/** Diagnóstico de un billing: correr a mano desde el editor (cambiar el número).
+ *  Dice si la solapa bq_tablero trae la columna no_elegible, qué valor tiene para el billing y cómo quedó en el tablero. */
+const BILLING_A_REVISAR = '105010';
+function diagnosticoBilling() {
+  const id = String(BILLING_A_REVISAR);
+  const ss = SpreadsheetApp.openById(CONFIG.FUENTE_SHEET_ID || PropertiesService.getScriptProperties().getProperty('FUENTE_SHEET_ID'));
+  const sh = ss.getSheetByName('bq_tablero');
+  if (!sh) { console.log('No existe la solapa bq_tablero'); return; }
+  const head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map((h) => String(h).trim());
+  const col = head.indexOf('no_elegible');
+  console.log('bq_tablero: ' + (sh.getLastRow() - 1) + ' filas · ' + head.length + ' columnas · columna no_elegible: ' + (col >= 0 ? 'SÍ (columna ' + (col + 1) + ')' : 'NO ESTÁ → pegar la query nueva o agregar la columna al extract'));
+  const fila = leerTablaSheet_(ss, 'bq_tablero').find((r) => String(r.billing_id) === id);
+  if (!fila) { console.log('El billing ' + id + ' no está en bq_tablero'); return; }
+  console.log('En el sheet: no_elegible = ' + JSON.stringify(fila.no_elegible) + ' · wave = ' + fila.wave_seguimiento + ' · estado = ' + fila.estado);
+  const t = contratosTablero_().find((r) => String(r.billing_id) === id);
+  console.log(t ? 'En el tablero: elegibilidad = ' + t.elegibilidad + ' · estado = ' + t.estado + ' · wave = ' + t.wave : 'El billing no está en el tablero (cache)');
 }

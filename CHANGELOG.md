@@ -2,6 +2,7 @@
 
 | Fecha | Qué cambió |
 | --- | --- |
+| 03/12 | Code.gs 2026-12-03z: función diagnosticoBilling para revisar un billing (columna no_elegible en el sheet y en el tablero) |
 | 03/12 | queries/consultas: elegibilidad_detalle.sql y elegibilidad_resumen.sql para revisar locales y elegibilidad de los billings PJ |
 | 03/12 | Code.gs 2026-12-03y: al refrescar, las tablas del sheet suman las columnas nuevas de la query (syncAllColumns); aviso en el registro si bq_tablero no trae no_elegible |
 | 03/12 | Lista de seguimiento: filtro de Elegibilidad (Todos / Elegibles / No elegibles), también en la vista por partner. Solo Index.html |

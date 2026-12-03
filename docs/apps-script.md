@@ -4,7 +4,7 @@ Dos archivos de un mismo proyecto de Apps Script, en [`apps-script/`](../apps-sc
 
 ## Code.gs
 
-Versión 2026-12-03y (~2.050 líneas). **Solo lee las 3 tablas del sheet fuente**: no tiene SQL ni consulta BigQuery por su cuenta.
+Versión 2026-12-03z (~2.050 líneas). **Solo lee las 3 tablas del sheet fuente**: no tiene SQL ni consulta BigQuery por su cuenta.
 
 ### Qué hace en cada corrida (`actualizarBillings`)
 
@@ -24,6 +24,7 @@ sigue mostrando la última actualización buena.
 | `actualizarBillings` | Para forzar una actualización, o la primera vez (pide permisos de Sheets, BigQuery y Drive) |
 | `crearActivadorDiario` | Una sola vez, o si cambia la hora / días del Slack. Borra y recrea los activadores |
 | `enviarResumenSlack` | Para probar el mensaje (a mano sale cualquier día) |
+| `diagnosticoBilling` | Revisar un billing (cambiar `BILLING_A_REVISAR`): si el sheet trae `no_elegible`, su valor y cómo quedó en el tablero |
 
 ### Activadores
 
