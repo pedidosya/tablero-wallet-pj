@@ -23,7 +23,7 @@ que **sí se puede correr** en BigQuery para ver qué deja esa parte.
 | [1 · La lista de billings](../queries/bq_tablero/partes/1_lista_de_billings.sql) | Define quién entra: activos hoy + base inicial de cada wave, activo / inactivo | — | `base` | `probar/parte_1.sql` |
 | [2 · Las fechas de cada paso](../queries/bq_tablero/partes/2_fechas_de_cada_paso.sql) | Busca cuándo pasó cada billing por cada etapa, una fuente por etapa | 2a MKT · 2b formulario, cuenta, ML, KYC, CareTrack · 2c site · 2d Care site | `comms`, `onboarding`, `site_por_billing`, `care_site_billing`... | `probar/parte_2.sql` |
 | [3 · El paso actual](../queries/bq_tablero/partes/3_paso_actual.sql) | Decide en qué paso está cada billing y desde cuándo | — | `funnel` | `probar/parte_3.sql` |
-| [4 · La fila por billing](../queries/bq_tablero/partes/4_fila_por_billing.sql) | Suma los datos del partner y une todo en una fila por billing | 4a datos del partner · 4b info adicional · 4c menú y AM · 4d unión | `tablero`, `tab_cuit` | `probar/parte_4.sql` |
+| [4 · La fila por billing](../queries/bq_tablero/partes/4_fila_por_billing.sql) | Suma los datos del partner (incluye `no_elegible`) y une todo en una fila por billing | 4a datos del partner · 4b info adicional · 4c menú y AM · 4d unión | `tablero`, `tab_cuit` | `probar/parte_4.sql` |
 | [5 · Datos de contexto y resultado](../queries/bq_tablero/partes/5_datos_de_contexto.sql) | Agrega las columnas con prefijo y arma el resultado final | 5a cuenta, wallet, RL, MKT, KYC · 5b PENDING y contacto Care · 5c AMs · 5d Hero Care · 5e select final | bq_tablero completa | `bq_tablero.sql` |
 
 ### Prefijos de columnas

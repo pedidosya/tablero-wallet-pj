@@ -128,7 +128,7 @@ function actualizarBillingsHorario() {
  *  - Viaja comprimida (gzip, ~10 veces más chica) y se guarda en CacheService (más rápido que leer Drive).
  *  - Solo si tiene más de PAYLOAD_MAX minutos (el activador no corrió) se rearma en la visita.
  *  crudo = true: sin comprimir (navegadores viejos sin DecompressionStream). */
-const VERSION_CODIGO = '2026-12-03v';   // si cambia el código, la respuesta guardada no sirve y se rearma
+const VERSION_CODIGO = '2026-12-03w';   // si cambia el código, la respuesta guardada no sirve y se rearma
 const PAYLOAD_MIN = 10;    // cada cuánto la rearma el activador (refrescarPayload)
 const PAYLOAD_MAX = 60;    // más vieja que esto: se rearma en la visita
 const PL_CHUNK = 90000;    // CacheService: hasta 100 KB por valor
@@ -1377,10 +1377,12 @@ function transformar_(r) {
   for (let i = f2.length - 2; i >= 0; i--) f2[i] = f2[i] ? minFecha_(f2[i], f2[i + 1]) : f2[i + 1];
   if (!f('fecha_14_magic_link')) f2[0] = null;   // sin ML no se mide el primer tramo
   const seg = { HO: 'High', LO: 'Medium', Z: 'Zombie' }[r.ho_lo_z] || '';
+  // No elegible: ningún local en ON_LINE ni RETENTION (columna no_elegible de bq_tablero). Sin wallet creada, sale de los conteos como inactivo.
+  const noEleg = (r.no_elegible === true || String(r.no_elegible).toLowerCase() === 'true') && n !== 17;
   const ids = String(r.partner_ids || r.partner_id || '').split(',').map((s) => s.trim()).filter(String);
   return {
     billing_id: String(r.billing_id), rut: r.rut ? String(r.rut) : '', razon_social: r.razon_social || '',
-    wave: wave, wave_dim_account: r.Wave || '', estado: r.estado || '', grupo: grupo_(wave),
+    wave: wave, wave_dim_account: r.Wave || '', estado: noEleg ? 'inactivo' : (r.estado || ''), no_elegible: noEleg ? 'SI' : 'NO', grupo: grupo_(wave),
     diagnostico: r.diagnostico || '',
     // onboarding completed sin wallet (cuenta IN_PROCESS): cuándo completó el onboarding y motivo del KYC (journal_activity)
     onb_completed_at: r.onb_completed_at || (f('fecha_18_onboarding_completed') ? String(f('fecha_18_onboarding_completed')).replace('T', ' ').slice(0, 19) : ''),

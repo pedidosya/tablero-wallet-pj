@@ -1192,6 +1192,7 @@ contratos AS (
     COUNT(DISTINCT partner_id) AS qty_locales,
     COUNT(DISTINCT IF(is_darkstore, partner_id, NULL)) AS qty_locales_dark,
     COUNT(DISTINCT IF(is_active, partner_id, NULL)) AS qty_locales_activos,
+    COUNT(DISTINCT IF(partner_status IN ('ON_LINE', 'RETENTION'), partner_id, NULL)) AS qty_locales_elegibles,   -- locales en ON_LINE o RETENTION
     SUM(orders_lm) AS orders_lm,
     SUM(gmv_lm) AS gmv_lm,
     MAX(has_am) AS has_am,
@@ -1440,6 +1441,7 @@ SELECT
   c.qty_locales,
   c.partner_ids,                                             -- todos los locales del billing (para la vista por partner)
   COALESCE(c.qty_locales_activos, 0) >= 2 AS es_multipartner,      -- 2 o más locales activos en el billing
+  COALESCE(c.qty_locales_elegibles, 0) = 0 AS no_elegible,          -- NO ELEGIBLE: ningún local en ON_LINE ni RETENTION
   c.gmv_lm,
   c.principal.account_owner AS account_owner,
   zc.equipos AS partner_zona_account,                         -- zonas de todos los locales del billing (AI Agent, CAPINOR...)

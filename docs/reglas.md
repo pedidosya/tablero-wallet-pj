@@ -19,6 +19,11 @@ Números internos del Code.gs (la página puede mostrarlos renumerados, el orden
 
 **Horas en el estado:** para todos los pasos menos Wallet creada.
 
+**No elegible:** un billing sin ningún local en ON_LINE ni RETENTION (`dim_partner.partner_status`) es no elegible.
+La query trae la columna `no_elegible` (parte 4). Si no tiene la wallet creada, el Code.gs lo pasa a inactivo: no cuenta en
+el total, las cajas ni el funnel, y en la Lista aparece con la etiqueta "No elegible" (se ve en Estado: Inactivos).
+Un billing con la wallet ya creada sigue contando aunque hoy no tenga locales elegibles.
+
 ## Care: cómo se lee Hero Care
 
 Hero Care manda sobre el análisis viejo (pj_care_site). Instancias: Inicio_Análisis, Fin_PDF, Inicio_Screening,
