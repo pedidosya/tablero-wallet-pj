@@ -1,0 +1,902 @@
+-- Prueba de la parte 2: partes 1 a 2 + SELECT del CTE "comms". ARCHIVO GENERADO por build.py.
+-- Para ver otro CTE de esta parte, cambiar el nombre en la última línea.
+-- ======== PARTE 1 · LA LISTA DE BILLINGS (quién entra al tablero)  (partes/1_lista_de_billings.sql)
+-- DETALLE · BASE: UNIVERSO WAVES (quién entra al tablero)
+--
+-- QUÉ RESUELVE
+--   Arma la lista de billings del tablero: una fila por billing_id, con su wave y si hoy está activo o inactivo.
+--   Es el "de quién hablamos" de toda la query: todo lo demás se pega a esta lista.
+--
+-- DE DÓNDE LEE
+--   - peya-datamarts-pro.dm_digital_accounts.dim_accounts          → foto de HOY: qué billings están en una wave PJ (_PJ).
+--   - peya-datamarts-pro.dm_digital_accounts.dim_accounts_target_pj → historia de cargas del target: la BASE INICIAL de cada wave.
+--   - peya-data-origins-pro.cl_digital_account.digital_account      → flow de cada cuenta (para completar la wave).
+--
+-- CTEs QUE DEJA
+--   dim_ult, dim_pj        → último registro de dim_accounts por billing y solo los PJ.
+--   target_hoy             → activos hoy en una wave PJ que no es de salida.
+--   target_hist            → para cada wave, sus billings iniciales (carga del target + la wave de hoy).
+--   target_ultimo          → última carga de cada billing en el target.
+--   estado_target          → activo / inactivo por billing.
+--   target_inactivos       → estuvieron en el target (o tienen wave de salida) y hoy no están activos.
+--   base                   → la lista final (activos + inactivos). La usa la parte 3 y la parte 4d.
+--
+-- REGLAS CLAVE
+--   - Activo = hoy está en dim_accounts con una wave PJ que no es de salida.
+--   - Inactivo = estuvo en la base inicial de la wave y hoy no (así Wave X mantiene a los que se fueron).
+--   - Waves de salida: "Partners Inactivos" y "excluidos_sale".
+--
+-- COLUMNAS EN EL RESULTADO
+--   billing_id, wave_seguimiento, estado (activo / inactivo).
+-- --------------------------------------------------------------------------------------
+WITH
+-- =====================================================================================
+-- 1. BASE
+--    Fuente de verdad de HOY: dim_accounts, waves PJ (las que terminan en _PJ).
+--    Base inicial de cada wave: historia de dim_accounts_target_pj (así Wave X mantiene
+--    a los que después pasaron a inactivo).
+--    1 fila por billing_id
+-- =====================================================================================
+dim_ult AS (
+  -- última foto de cada billing en dim_accounts (si hay varias cargas, manda la más reciente)
+  SELECT
+    CAST(billing_id AS STRING) AS billing_id,
+    wave,                                               -- tal cual viene en la tabla
+    DATE(enforcement_date) AS enforcement_date          -- en dim_accounts es TIMESTAMP; en el target es DATE
+  FROM `peya-datamarts-pro.dm_digital_accounts.dim_accounts`
+  WHERE billing_id IS NOT NULL
+  QUALIFY ROW_NUMBER() OVER (
+    PARTITION BY CAST(billing_id AS STRING)
+    ORDER BY _ingestedAt DESC,
+             IF(ENDS_WITH(UPPER(TRIM(wave)), '_PJ'), 0, 1),   -- si el billing tiene cuenta PJ y otra, se queda con la PJ
+             creation_timestamp DESC NULLS LAST
+  ) = 1
+),
+
+dim_pj AS (
+  SELECT
+    billing_id,
+    wave AS wave_dim,                                           -- valor crudo (ej.: WAVE_X_PJ)
+    -- mismo formato que el target: WAVE_X_PJ -> wave x · bulk_setup_PJ -> bulk_setup · Partners Inactivos_PJ -> partners inactivos
+    CASE
+      WHEN REGEXP_CONTAINS(UPPER(REGEXP_REPLACE(wave, r'_PJ$', '')), r'^WAVE_')
+        THEN LOWER(REPLACE(REGEXP_REPLACE(wave, r'_PJ$', ''), '_', ' '))
+      ELSE LOWER(REGEXP_REPLACE(wave, r'_PJ$', ''))
+    END AS wave,
+    enforcement_date
+  FROM (SELECT billing_id, TRIM(wave) AS wave, enforcement_date FROM dim_ult)
+  WHERE ENDS_WITH(UPPER(wave), '_PJ')                       -- solo waves PJ (WAVE_4, WAVE_1, NEWBIE… son PF)
+),
+
+-- Activos hoy: en dim_accounts con una wave PJ que no es de salida
+target_hoy AS (
+  SELECT
+    billing_id,
+    wave,
+    enforcement_date,
+    CAST(NULL AS STRING) AS original_wave
+  FROM dim_pj
+  WHERE wave NOT IN ('partners inactivos', 'excluidos_sale', 'excluido sales', 'excluidos sales')
+),
+
+-- Historia de waves: cargas del target PJ + la wave de hoy en dim_accounts para los activos.
+-- Para cada wave: sus billings iniciales y si hoy siguen activos ('activo') o no ('inactivo').
+target_hist AS (
+  SELECT
+    CAST(billing_id AS STRING) AS billing_id,
+    wave,
+    enforcement_date,
+    original_wave,
+    _ingestedAt,
+    CAST(billing_id AS STRING) IN (SELECT billing_id FROM target_hoy) AS es_hoy
+  FROM `peya-datamarts-pro.dm_digital_accounts.dim_accounts_target_pj`
+  WHERE billing_id IS NOT NULL
+
+  UNION ALL
+
+  SELECT billing_id, wave, enforcement_date, original_wave, CURRENT_DATETIME('America/Argentina/Buenos_Aires') AS _ingestedAt, TRUE AS es_hoy   -- _ingestedAt del target es DATETIME
+  FROM target_hoy
+  -- solo billings que nunca estuvieron en el target: los que sí estuvieron mantienen su wave inicial
+  -- (así Wave X sigue con sus 1107 aunque hoy en dim_accounts figuren en otra wave)
+  WHERE billing_id NOT IN (
+    SELECT CAST(billing_id AS STRING) FROM `peya-datamarts-pro.dm_digital_accounts.dim_accounts_target_pj` WHERE billing_id IS NOT NULL
+  )
+),
+
+-- Último registro de cada billing en el target (para el estado activo / inactivo)
+target_ultimo AS (
+  SELECT
+    CAST(billing_id AS STRING) AS billing_id,
+    wave AS wave_ultimo_registro,
+    DATE(_ingestedAt) = (SELECT MAX(DATE(_ingestedAt)) FROM `peya-datamarts-pro.dm_digital_accounts.dim_accounts_target_pj`) AS en_ultima_carga
+  FROM `peya-datamarts-pro.dm_digital_accounts.dim_accounts_target_pj`
+  WHERE billing_id IS NOT NULL
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY CAST(billing_id AS STRING) ORDER BY _ingestedAt DESC, enforcement_date DESC) = 1
+),
+
+estado_target AS (
+  SELECT
+    billing_id,
+    wave AS wave_original,
+    CASE WHEN COUNTIF(es_hoy) > 0 THEN 'activo' ELSE 'inactivo' END AS estado,
+    MIN(_ingestedAt) AS primera_carga_en_wave,
+    MAX(_ingestedAt) AS ultima_carga_en_wave
+  FROM target_hist
+  WHERE wave IS NOT NULL
+  GROUP BY 1, 2
+),
+
+-- Inactivos: estuvieron en el target (o están en dim_accounts con wave de salida) y hoy no están activos
+target_inactivos AS (
+  SELECT billing_id, wave, enforcement_date, original_wave
+  FROM (
+    SELECT billing_id, wave, enforcement_date, original_wave, _ingestedAt
+    FROM target_hist
+    WHERE NOT es_hoy
+    UNION ALL
+    SELECT billing_id, wave, enforcement_date, CAST(NULL AS STRING), DATETIME '1900-01-01 00:00:00'
+    FROM dim_pj
+    WHERE billing_id NOT IN (SELECT billing_id FROM target_hoy)
+  )
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY billing_id ORDER BY _ingestedAt DESC, enforcement_date DESC) = 1
+),
+
+base AS (
+  -- Solo billings que están en dim_accounts (si no está en dim_accounts, no va en el tablero;
+  -- la base inicial del target se cuenta aparte en el Code.gs)
+  SELECT * FROM (
+    -- Activos hoy (dim_accounts)
+    SELECT billing_id, wave, enforcement_date, original_wave
+    FROM target_hoy
+
+    UNION ALL
+
+    -- + inactivos (base inicial de cada wave)
+    SELECT w.billing_id, w.wave, w.enforcement_date, w.original_wave
+    FROM target_inactivos w
+  )
+  WHERE billing_id IN (
+    SELECT DISTINCT CAST(account_id AS STRING) FROM `peya-data-origins-pro.cl_digital_account.digital_account` WHERE account_id IS NOT NULL AND IFNULL(is_test, FALSE) = FALSE
+  )
+),
+
+-- ======== PARTE 2 · LAS FECHAS DE CADA PASO  (partes/2_fechas_de_cada_paso.sql)
+-- ######################################################################################
+-- 2a · 02 · MKT: BRAZE, APPCUES, WHATSAPP (pasos 01 y 02)
+--
+-- QUÉ RESUELVE
+--   Para cada billing: cuándo le llegó la primera comunicación de MKT (paso 01 · contactado) y cuándo la abrió (paso 02).
+--   También el mail de MKT del nuevo site (canvas 121126_PY_AR_PW_pj_newforms), que cuenta como contacto del site.
+--
+-- DE DÓNDE LEE
+--   - peya-data-origins-pro.cl_food.braze_currents_restaurant_new_email           → mails: envío, apertura, clic (Braze).
+--   - peya-data-origins-pro.cl_sales_revenue.appcues_flow_started                 → banner del Vendor Portal (Appcues).
+--   - peya-data-origins-pro.cl_vendor_portal.vp_users                             → a qué partner corresponde el usuario de Appcues.
+--   - peya-data-origins-pro.cl_food.twilio_messages                               → WhatsApp (Twilio).
+--   - peya-food-and-groceries.automated_tables_reports.data_cruda_reporting_medra → WhatsApp (bot Medra).
+--   - peya-bi-tools-pro.il_core.dim_partner                                       → partner → billing.
+--
+-- CTEs QUE DEJA
+--   partner_info, vp, base_partners → cruce partner / usuario / billing.
+--   templates_email, templates_wab, templates_medra, templates_appcues → qué campañas son de Wallet PJ.
+--   touchpoints  → todos los toques de MKT, uno por fila (canal, fecha, si abrió).
+--   detalle      → resumen por partner.
+--   comms        → por billing: primer envío y primera apertura (pasos 01 y 02).
+--   site_mkt     → por billing: mail del nuevo site, envío y apertura.
+--
+-- REGLAS CLAVE
+--   - Cuenta cualquier evento de las campañas PJ, menos rebotes y bajas.
+--   - El mail del site cuenta como 01 (contactado) y, si lo abrió, como 02.
+-- ######################################################################################
+-- =====================================================================================
+-- 2. COMUNICACIONES DE MARKETING
+-- =====================================================================================
+partner_info AS (
+  SELECT
+    dp.partner_id,
+    CAST(dp.billingInfo.billing_info_id AS STRING) AS billing_id
+  FROM `peya-bi-tools-pro.il_core.dim_partner` AS dp
+  WHERE dp.billingInfo.billing_info_id IS NOT NULL
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY dp.partner_id ORDER BY dp.is_active DESC) = 1
+),
+
+vp AS (
+  SELECT v.vendor_id, user_id
+  FROM `peya-data-origins-pro.cl_vendor_portal.vp_users`,
+  UNNEST(vendors) v
+  WHERE v.role IN ('ADMIN', 'FINANCE')
+),
+
+base_partners AS (
+  SELECT DISTINCT b.billing_id, pi.partner_id
+  FROM base b
+  INNER JOIN partner_info pi ON pi.billing_id = b.billing_id
+),
+
+templates_email AS (
+  SELECT DISTINCT CONCAT(canvas_name, '-', canvas_step_name) AS template_name
+  FROM `peya-data-origins-pro.cl_food.braze_currents_restaurant_new_email` t
+  INNER JOIN base b
+    ON REGEXP_REPLACE(t.external_user_id, r'^(DA-|BI-|PJ-)', '') = b.billing_id
+  WHERE canvas_name LIKE '%PJ%'
+    AND event_type IN ('email_delivered', 'email_open', 'email_click')
+    AND DATE(event_received) >= '2026-08-01'
+),
+
+templates_wab AS (
+  SELECT DISTINCT tw.tag_template AS template_name
+  FROM `peya-data-origins-pro.cl_food.twilio_messages` tw
+  INNER JOIN base_partners bp ON tw.partner_id = bp.partner_id
+  WHERE tw.messageStatus IN ('DELIVERED', 'READ')
+    AND tw.tag_template LIKE '%PJ%'
+    AND DATE(messageTimestamp) >= '2026-08-01'
+),
+
+templates_medra AS (
+  SELECT DISTINCT
+    CAST(fecha_de_la_campana AS DATE) AS fecha_campana,
+    tratamiento
+  FROM `peya-food-and-groceries.automated_tables_reports.data_cruda_reporting_medra` m
+  INNER JOIN base_partners bp
+    ON CAST(m.Partner_ID AS STRING) = CAST(bp.partner_id AS STRING)
+  WHERE method = 'outbound'
+    AND conversacion NOT LIKE '%[supervisor]%'
+    AND UPPER(tratamiento) LIKE '%WALLET%'
+    AND status_mensaje NOT IN ('failed')
+    AND CAST(fecha_de_la_campana AS DATE) >= '2026-08-01'
+),
+
+templates_appcues AS (
+  SELECT DISTINCT fs.attributes.flowName AS template_name
+  FROM `peya-data-origins-pro.cl_sales_revenue.appcues_flow_started` fs
+  INNER JOIN vp ON fs.user_id = vp.user_id
+  INNER JOIN base_partners bp ON CAST(vp.vendor_id AS INT64) = bp.partner_id
+  WHERE fs.attributes.flowName LIKE '%PJ%'
+    AND DATE(timestamp) >= '2026-08-01'
+),
+
+touchpoints AS (
+  SELECT
+    REGEXP_REPLACE(t.external_user_id, r'^(DA-|BI-|PJ-)', '') AS billing_id,
+    'EMAIL' AS canal,
+    CONCAT(t.canvas_name, '-', t.canvas_step_name) AS pieza,
+    CASE t.event_type
+      WHEN 'email_delivered' THEN 'RECIBIDA'
+      WHEN 'email_open'      THEN 'ABIERTA'
+      WHEN 'email_click'     THEN 'CLICKEADA'
+    END AS accion,
+    DATE(t.event_received) AS dia,
+    MIN(t.event_received) AS ts
+  FROM `peya-data-origins-pro.cl_food.braze_currents_restaurant_new_email` t
+  INNER JOIN templates_email te
+    ON CONCAT(t.canvas_name, '-', t.canvas_step_name) = te.template_name
+  WHERE t.event_type IN ('email_delivered', 'email_open', 'email_click')
+    AND DATE(t.event_received) >= '2026-08-01'
+  GROUP BY 1, 2, 3, 4, 5
+
+  UNION ALL
+
+  SELECT
+    pi.billing_id,
+    'WAB_FINTECH',
+    tw.tag_template,
+    IF(tw.messageStatus = 'READ', 'ABIERTA', 'RECIBIDA'),
+    DATE(tw.messageTimestamp),
+    MIN(tw.messageTimestamp)
+  FROM `peya-data-origins-pro.cl_food.twilio_messages` tw
+  INNER JOIN templates_wab tt ON tw.tag_template = tt.template_name
+  INNER JOIN partner_info pi ON tw.partner_id = pi.partner_id
+  WHERE tw.messageStatus IN ('DELIVERED', 'READ')
+    AND DATE(tw.messageTimestamp) >= '2026-08-01'
+  GROUP BY 1, 2, 3, 4, 5
+
+  UNION ALL
+
+  SELECT
+    pi.billing_id,
+    'WAB_MEDRA',
+    CONCAT('Medra - ', m.tratamiento),
+    'RECIBIDA',
+    CAST(m.fecha_de_la_campana AS DATE),
+    COALESCE(
+      MIN(SAFE_CAST(REGEXP_EXTRACT(m.conversacion,
+          r'(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) - \[user\]') AS TIMESTAMP)),
+      MIN(TIMESTAMP(CAST(m.fecha_de_la_campana AS DATE)))
+    )
+  FROM `peya-food-and-groceries.automated_tables_reports.data_cruda_reporting_medra` m
+  INNER JOIN templates_medra tm
+    ON CAST(m.fecha_de_la_campana AS DATE) = tm.fecha_campana
+    AND m.tratamiento = tm.tratamiento
+  INNER JOIN partner_info pi
+    ON CAST(m.Partner_ID AS STRING) = CAST(pi.partner_id AS STRING)
+  WHERE m.method = 'outbound'
+    AND m.conversacion NOT LIKE '%[supervisor]%'
+    AND m.status_mensaje NOT IN ('failed')
+  GROUP BY 1, 2, 3, 4, 5
+
+  UNION ALL
+
+  SELECT
+    pi.billing_id,
+    'APPCUES',
+    fs.attributes.flowName,
+    'RECIBIDA',
+    DATE(fs.timestamp),
+    MIN(fs.timestamp)
+  FROM `peya-data-origins-pro.cl_sales_revenue.appcues_flow_started` fs
+  INNER JOIN templates_appcues ta ON fs.attributes.flowName = ta.template_name
+  INNER JOIN vp ON fs.user_id = vp.user_id
+  INNER JOIN partner_info pi ON CAST(vp.vendor_id AS INT64) = pi.partner_id
+  WHERE DATE(fs.timestamp) >= '2026-08-01'
+  GROUP BY 1, 2, 3, 4, 5
+),
+
+detalle AS (
+  SELECT
+    tp.billing_id,
+    tp.canal,
+    tp.pieza,
+    MIN(tp.ts) AS primer_envio,
+    MAX(tp.ts) AS ultimo_envio,
+    MIN(IF(tp.accion = 'ABIERTA',   tp.ts, NULL)) AS primera_apertura,
+    MIN(IF(tp.accion = 'CLICKEADA', tp.ts, NULL)) AS primer_click,
+    MAX(IF(tp.accion IN ('ABIERTA', 'CLICKEADA'), tp.ts, NULL)) AS ultima_interaccion
+  FROM touchpoints tp
+  INNER JOIN base b ON b.billing_id = tp.billing_id
+  GROUP BY 1, 2, 3
+),
+
+comms AS (
+  SELECT
+    billing_id,
+    MIN(primer_envio) AS primer_contacto,
+    MAX(ultimo_envio) AS ultimo_contacto,
+    MAX(ultima_interaccion) AS ultima_interaccion,
+
+    DATE(MIN(IF(canal = 'EMAIL',         primer_envio,     NULL))) AS email_fecha_envio,
+    DATE(MIN(IF(canal = 'EMAIL',         primera_apertura, NULL))) AS email_fecha_apertura,
+    DATE(MIN(IF(canal = 'EMAIL',         primer_click,     NULL))) AS email_fecha_click,
+    DATE(MIN(IF(canal = 'WAB_FINTECH',   primer_envio,     NULL))) AS wab_fecha_envio,
+    DATE(MIN(IF(canal = 'WAB_FINTECH',   primera_apertura, NULL))) AS wab_fecha_lectura,
+    DATE(MIN(IF(canal = 'WAB_MEDRA',     primer_envio,     NULL))) AS medra_fecha_envio,
+    DATE(MIN(IF(canal = 'APPCUES',       primer_envio,     NULL))) AS appcues_fecha_vista
+  FROM detalle
+  GROUP BY billing_id
+),
+
+-- Campaña de MKT del site (mails a los que tenían que hacer el site, ej.: form con errores)
+-- Mail de MKT del nuevo site (canvas 121126_PY_AR_PW_pj_newforms): a quién se le comunicó el site y si lo abrió.
+-- Es el contacto de MKT del site: cuenta como 01 (contactado) y, si lo abrió, como 02 (abrió comunicación).
+site_mkt AS (
+  -- Comunicaciones de MKT del nuevo site desde el 12/11 (misma lógica que la query de MKT):
+  -- mails de Braze (canvas con newform / wave_x / pj) y flows de Appcues en el Vendor Portal (wave_x / newform / wallet_pj / wave_pj).
+  -- envio = primer contacto (mail entregado o flow visto) · apertura = primera vez que la vio (abrió el mail, clic o flow visto)
+  WITH vp_users_mapped AS (
+    SELECT DISTINCT SAFE_CAST(v.vendor_id AS INT64) AS partner_id, vp.user_id
+    FROM `peya-data-origins-pro.cl_vendor_portal.vp_users` vp, UNNEST(vendors) v
+    WHERE SAFE_CAST(v.vendor_id AS INT64) IS NOT NULL
+  ),
+  partner_info AS (
+    SELECT SAFE_CAST(billingInfo.billing_info_id AS INT64) AS billing_id, partner_id
+    FROM `peya-bi-tools-pro.il_core.dim_partner`
+    WHERE country.country_id = 3
+    GROUP BY 1, 2
+  ),
+  mkt_comms AS (
+    SELECT CAST(dp.billing_id AS STRING) AS billing_id, fs.timestamp AS ts, 'flow_seen' AS tipo
+    FROM `peya-data-origins-pro.cl_sales_revenue.appcues_flow_started` fs
+    INNER JOIN vp_users_mapped vp ON fs.user_id = vp.user_id
+    INNER JOIN partner_info dp ON vp.partner_id = dp.partner_id
+    WHERE DATE(fs.timestamp) >= '2026-11-12'
+      AND (LOWER(fs.attributes.flowName) LIKE '%wave_x%' OR LOWER(fs.attributes.flowName) LIKE '%newform%'
+        OR LOWER(fs.attributes.flowName) LIKE '%wallet_pj%' OR LOWER(fs.attributes.flowName) LIKE '%wave_pj%')
+    UNION ALL
+    SELECT REGEXP_REPLACE(t.external_user_id, r'^(DA-|BI-|PJ-)', ''), t.event_received, t.event_type
+    FROM `peya-data-origins-pro.cl_food.braze_currents_restaurant_new_email` t
+    WHERE DATE(t.event_received) >= '2026-11-12'
+      AND (LOWER(t.canvas_name) LIKE '%newform%' OR LOWER(t.canvas_name) LIKE '%wave_x%' OR LOWER(t.canvas_name) LIKE '%pj%')
+  )
+  SELECT
+    billing_id,
+    MIN(IF(tipo IN ('email_delivery', 'email_delivered', 'email_send', 'email_open', 'email_click', 'flow_seen'), ts, NULL)) AS site_mkt_envio_ts,
+    MIN(IF(tipo IN ('email_open', 'email_click', 'flow_seen'), ts, NULL)) AS site_mkt_apertura_ts,
+    MAX(IF(tipo IN ('email_open', 'email_click', 'flow_seen'), ts, NULL)) AS site_mkt_ultima_apertura_ts
+  FROM mkt_comms
+  WHERE billing_id IS NOT NULL AND billing_id != ''
+  GROUP BY 1
+),
+
+-- ######################################################################################
+-- 2b · 03 · HITOS: FORMULARIO VIEJO, CARETRACK, CUENTA Y MAGIC LINK
+--
+-- QUÉ RESUELVE
+--   Trae las fechas de los hitos que no son del site:
+--   formulario viejo (04 / 05 / 06), CareTrack (respaldo de Care), estado de la cuenta hoy, magic link de onboarding,
+--   KYC y onboarding completed (onboarding_live).
+--
+-- DE DÓNDE LEE
+--   - peya-datamarts-pro.dm_digital_accounts.tracker_pj_tablero        → formulario viejo: error de datos (04), para revisión (05), derivado a Care (06).
+--   - peya-datamarts-pro.dm_digital_accounts.tracker_pj_customer_care  → carga documental del proceso tradicional de Care.
+--   - peya-data-origins-pro.raw_digital_account.stream_rr_digital_account (+ _journal_activity) → estado de la cuenta AL MOMENTO y envío del ML.
+--   - peya-datamarts-pro.dm_digital_accounts.accounts_daily_detail     → foto diaria: invitaciones al site y CareTrack.
+--   - peya-datamarts-pro.dm_digital_accounts.dim_accounts              → respaldo del estado si no hay stream.
+--   - peya-datamarts-pro.dm_digital_accounts.onboarding_live           → ML, KYC started / completed, onboarding completed, wallet.
+--
+-- CTEs QUE DEJA
+--   tracker_pj, tracker_pc   → formulario viejo.
+--   estado_cuenta_stream, estado_cuenta_hoy → estado de la cuenta hoy (INCOMPLETE, PENDING, IN_PROCESS, OK).
+--   ml_stream                → fecha del ML de onboarding según el stream (si onboarding_live todavía no lo tiene).
+--   ml_invitacion            → ML de invitación al site (se manda con la cuenta INCOMPLETE): se descarta.
+--   onboarding               → hitos 14 a 18 (ML, KYC, onboarding completed, wallet creada).
+--   caretrack                → hitos de Care de accounts_daily_detail (respaldo de Hero Care).
+--   compliance_estado        → casos que el screening escaló a Compliance.
+--
+-- REGLAS CLAVE
+--   - Desde el 16/11/2026 hay 2 magic links: invitación al site y onboarding. Solo cuenta el de onboarding.
+--   - Si la cuenta hoy está IN_PROCESS / OK en el stream, ya tiene ML aunque onboarding_live no lo muestre.
+-- ######################################################################################
+-- =====================================================================================
+-- 3. HITOS DEL FUNNEL (CARETRACK + TRACKER + ONBOARDING)
+-- =====================================================================================
+tracker_pj AS (
+  SELECT
+    CAST(billing_info_id AS STRING) AS billing_id,
+    estado,
+    fecha AS fecha_tablero,
+    fecha_enviado_care AS fecha_enviado_care_tablero,
+    Enviado_a_Care AS enviado_a_care_tablero
+  FROM `peya-datamarts-pro.dm_digital_accounts.tracker_pj_tablero`
+  WHERE billing_info_id IS NOT NULL
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY CAST(billing_info_id AS STRING) ORDER BY iteracion DESC, fecha DESC) = 1
+),
+
+tracker_pc AS (
+  SELECT
+    CAST(billing_info_id AS STRING) AS billing_id,
+    MAX(timestamp) AS form_care_completed_ts
+  FROM `peya-datamarts-pro.dm_digital_accounts.tracker_pj_customer_care`
+  WHERE billing_info_id IS NOT NULL
+  GROUP BY 1
+),
+
+-- Desde el 16/11/2026 hay 2 magic links: el de invitación al site (se manda con la cuenta en INCOMPLETE) y el de onboarding.
+-- Acá juntamos los de invitación (por día de accounts_daily_detail, con la cuenta en INCOMPLETE) para sacarlos del ML de onboarding.
+-- estado actual de la cuenta: si hoy está INCOMPLETE, el ML (desde el 16/11) es la invitación al site, venga de la tabla que venga
+-- Estado de la cuenta HOY (INCOMPLETE, PENDING, IN_PROCESS, OK...): sale del stream de digital accounts,
+-- que se actualiza al momento (accounts_daily_detail / dim_accounts tardan). Último estado de cada cuenta.
+estado_cuenta_stream AS (
+  SELECT
+    data.id AS digital_account_id,
+    CAST(data.account_id AS STRING) AS billing_id,
+    data.status AS account_status,
+    data.last_updated
+  FROM `peya-data-origins-pro.raw_digital_account.stream_rr_digital_account`
+  WHERE (_PARTITIONDATE >= CURRENT_DATE() - 30 OR _PARTITIONDATE IS NULL)
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY data.id ORDER BY data.last_updated DESC) = 1
+),
+
+estado_cuenta_hoy AS (
+  SELECT billing_id, LOGICAL_OR(est = 'INCOMPLETE') AS incomplete_hoy,
+    LOGICAL_OR(est IN ('IN_PROCESS', 'IN_PROGRESS', 'OK')) AS ml_hecho_hoy,   -- en proceso u OK = ya tiene el ML de onboarding
+    STRING_AGG(DISTINCT est, ', ') AS account_status_hoy
+  FROM (
+    SELECT billing_id, account_status AS est
+    FROM estado_cuenta_stream
+    WHERE billing_id IS NOT NULL AND account_status != 'DISABLED'
+    UNION ALL
+    -- solo si el billing no tiene ninguna cuenta en el stream (sin movimiento en 30 días): como antes
+    SELECT x.billing_id, x.est
+    FROM (
+      SELECT CAST(billing_id AS STRING) AS billing_id, account_status AS est
+      FROM `peya-datamarts-pro.dm_digital_accounts.accounts_daily_detail`
+      WHERE day_date = (SELECT MAX(day_date) FROM `peya-datamarts-pro.dm_digital_accounts.accounts_daily_detail`) AND billing_id IS NOT NULL
+      UNION ALL
+      SELECT CAST(billing_id AS STRING), account_status
+      FROM `peya-datamarts-pro.dm_digital_accounts.dim_accounts`
+      WHERE billing_id IS NOT NULL AND account_status != 'DISABLED'
+    ) x
+    WHERE x.billing_id NOT IN (SELECT billing_id FROM estado_cuenta_stream WHERE billing_id IS NOT NULL)
+  )
+  WHERE est IS NOT NULL
+  GROUP BY 1
+),
+
+-- Cuándo salió el ML de onboarding según el stream: la primera vez que la cuenta pasó a IN_PROCESS / OK
+-- (con el ML la cuenta pasa de PENDING a en proceso). Se usa si onboarding_live todavía no tiene el ML.
+ml_stream AS (
+  -- fecha del ML de onboarding: último USER_SEND_MAGIC_LINK del journal (data.external_created_date) de la cuenta en proceso / OK;
+  -- si no hay, la primera vez que pasó a IN_PROCESS / OK
+  WITH ev AS (
+    SELECT
+      data.id AS digital_account_id,
+      CAST(data.account_id AS STRING) AS billing_id,
+      UPPER(CAST(data.status AS STRING)) AS st,
+      data.last_updated,
+      COALESCE(SAFE_CAST(CAST(data.last_updated AS STRING) AS TIMESTAMP),
+               TIMESTAMP_MILLIS(SAFE_CAST(CAST(data.last_updated AS STRING) AS INT64))) AS ts
+    FROM `peya-data-origins-pro.raw_digital_account.stream_rr_digital_account`
+    WHERE (_PARTITIONDATE >= CURRENT_DATE() - 30 OR _PARTITIONDATE IS NULL)
+      AND data.account_id IS NOT NULL
+  ),
+  ult AS (
+    SELECT * FROM ev
+    QUALIFY ROW_NUMBER() OVER (PARTITION BY digital_account_id ORDER BY last_updated DESC) = 1
+  ),
+  jml AS (
+    SELECT u.billing_id, MAX(j.data.external_created_date) AS j_ts
+    FROM ult u
+    JOIN `peya-data-origins-pro.raw_digital_account.stream_rr_digital_account_journal_activity` j
+      ON j.data.digital_account_id = u.digital_account_id
+    WHERE (j._PARTITIONDATE IS NULL OR j._PARTITIONDATE IS NOT NULL)
+      AND j.data.sub_type = 'USER_SEND_MAGIC_LINK'
+      AND u.st IN ('IN_PROCESS', 'IN_PROGRESS', 'OK')
+    GROUP BY 1
+  )
+  SELECT x.billing_id, COALESCE(MAX(jml.j_ts), MIN(x.primera)) AS ml_stream_ts
+  FROM (
+    SELECT billing_id, ts AS primera FROM ev WHERE st IN ('IN_PROCESS', 'IN_PROGRESS', 'OK')
+  ) x
+  LEFT JOIN jml ON jml.billing_id = x.billing_id
+  GROUP BY 1
+  HAVING ml_stream_ts IS NOT NULL
+),
+
+ml_invitacion AS (
+  SELECT
+    CAST(billing_id AS STRING) AS billing_id,
+    MAX(magic_link_sent) AS ml_invitacion_site
+  FROM `peya-datamarts-pro.dm_digital_accounts.accounts_daily_detail`
+  WHERE billing_id IS NOT NULL
+    AND account_status = 'INCOMPLETE'
+    AND magic_link_sent >= TIMESTAMP('2026-11-16', 'America/Argentina/Buenos_Aires')
+  GROUP BY 1
+),
+
+onboarding AS (
+  SELECT
+    CAST(src.billing_id AS STRING) AS billing_id,
+    MAX(src.creation_ts) AS creation_ts,
+    MAX(src.onboarding_completed) AS onboarding_completed,
+    MAX(src.kyc_completed) AS kyc_completed,
+    MAX(src.kyc_started) AS kyc_started,
+    MAX(src.onboarding_started) AS onboarding_started,
+    -- solo el magic link de onboarding (no el de invitación al site)
+    COALESCE(
+      MAX(IF(src.es_onboarding
+           AND NOT (IFNULL(ech.incomplete_hoy, FALSE) AND IFNULL(src.magic_link_sent >= TIMESTAMP('2026-11-16', 'America/Argentina/Buenos_Aires'), FALSE))
+           AND (src.magic_link_sent < TIMESTAMP('2026-11-16', 'America/Argentina/Buenos_Aires') OR inv.ml_invitacion_site IS NULL OR src.magic_link_sent > inv.ml_invitacion_site), src.magic_link_sent, NULL)),
+      -- la cuenta hoy está en proceso / OK en el stream = ya tiene ML de onboarding, aunque onboarding_live no lo tenga todavía
+      IF(LOGICAL_OR(IFNULL(ech.ml_hecho_hoy, FALSE)),
+         COALESCE(ANY_VALUE(ms.ml_stream_ts),
+                  MAX(IF(src.magic_link_sent >= TIMESTAMP('2026-11-16', 'America/Argentina/Buenos_Aires'), src.magic_link_sent, NULL))),
+         NULL)
+    ) AS magic_link_sent,
+    ANY_VALUE(inv.ml_invitacion_site) AS ml_invitacion_site,
+    ANY_VALUE(ech.account_status_hoy) AS account_status_hoy
+  FROM (
+    SELECT billing_id, account_created AS creation_ts, CAST(NULL AS TIMESTAMP) AS onboarding_completed,
+           kyc_completed, kyc_started, onboarding_started, magic_link_sent, TRUE AS es_onboarding
+    FROM `peya-datamarts-pro.dm_digital_accounts.onboarding_live`
+    WHERE billing_id IS NOT NULL
+    UNION ALL
+    SELECT billing_id, creation_timestamp, onboarding_completed,
+           kyc_completed, kyc_started, onboarding_started, magic_link_sent,
+           -- con la cuenta en INCOMPLETE, el ML (desde el 16/11) es la invitación al site
+           NOT (IFNULL(account_status, '') = 'INCOMPLETE' AND IFNULL(magic_link_sent >= TIMESTAMP('2026-11-16', 'America/Argentina/Buenos_Aires'), FALSE)) AS es_onboarding
+    FROM `peya-datamarts-pro.dm_digital_accounts.accounts_daily_detail`
+    WHERE day_date = (SELECT MAX(day_date) FROM `peya-datamarts-pro.dm_digital_accounts.accounts_daily_detail`)
+      AND billing_id IS NOT NULL
+  ) src
+  LEFT JOIN ml_invitacion inv ON inv.billing_id = CAST(src.billing_id AS STRING)
+  LEFT JOIN estado_cuenta_hoy ech ON ech.billing_id = CAST(src.billing_id AS STRING)
+  LEFT JOIN ml_stream ms ON ms.billing_id = CAST(src.billing_id AS STRING)
+  GROUP BY 1
+),
+
+caretrack AS (
+  SELECT
+    CAST(billing_id AS STRING) AS billing_id,
+    MAX(error_datos_timestamp) AS error_datos_ts,
+    MAX(form_revision_timestamp) AS form_revision_ts,
+    MAX(fecha_enviado_care) AS fecha_enviado_care,
+    MAX(CAST(caretrack_created_at_mvd AS TIMESTAMP)) AS caso_creado,
+    MAX(SAFE.PARSE_TIMESTAMP('%d/%m/%E4Y, %H:%M:%S', caretrack_inicio_analisis)) AS inicio_analisis,
+    MAX(SAFE.PARSE_TIMESTAMP('%d/%m/%E4Y, %H:%M:%S', caretrack_fin_pdf)) AS fin_pdf,
+    MAX(SAFE.PARSE_TIMESTAMP('%d/%m/%E4Y, %H:%M:%S', caretrack_inicio_screening)) AS inicio_screening,
+    MAX(SAFE.PARSE_TIMESTAMP('%d/%m/%E4Y, %H:%M:%S', caretrack_fin_screening)) AS fin_screening,
+    MAX(SAFE.PARSE_TIMESTAMP('%d/%m/%E4Y, %H:%M:%S', caretrack_escalado_screening)) AS escalado_screening,  -- escalado a Compliance (solo si interviene)
+    MAX(SAFE.PARSE_TIMESTAMP('%d/%m/%E4Y, %H:%M:%S', caretrack_inicio_carga_docs)) AS inicio_carga_docs,
+    MAX(SAFE.PARSE_TIMESTAMP('%d/%m/%E4Y, %H:%M:%S', caretrack_fin_carga_docs)) AS fin_carga_docs,
+    MAX(form_care_completed_timestamp) AS form_care_completed_ts,
+    MAX(caretrack_resultado_analis_doc) AS caretrack_resultado_analis_doc,
+    MAX(caretrack_case_status) AS caretrack_case_status,
+    MAX(caretrack_motivos_de_rechazo) AS caretrack_motivos_de_rechazo
+  FROM `peya-datamarts-pro.dm_digital_accounts.accounts_daily_detail`
+  WHERE day_date = (SELECT MAX(day_date) FROM `peya-datamarts-pro.dm_digital_accounts.accounts_daily_detail`)
+    AND billing_id IS NOT NULL
+  GROUP BY 1
+),
+
+-- Compliance: solo los casos que el screening escala (caretrack_escalado_screening con fecha).
+--   Abierto       = escalado y todavía sin fin de screening
+--   Cerrado OK    = escalado, screening finalizado y resultado APROBADO / APROBADO_CON_OBS
+--   Cerrado No OK = escalado, screening finalizado y otro resultado (RECHAZADO, Match positivo, ...)
+--   NULL          = no pasó por Compliance
+compliance_estado AS (
+  SELECT
+    billing_id,
+    escalado_screening AS compliance_ts,
+    CASE
+      WHEN escalado_screening IS NULL THEN NULL
+      WHEN fin_screening IS NULL THEN 'Abierto'
+      WHEN caretrack_resultado_analis_doc IN ('APROBADO', 'APROBADO_CON_OBS') THEN 'Cerrado OK'
+      WHEN caretrack_resultado_analis_doc IS NULL THEN 'Cerrado sin resultado'
+      ELSE 'Cerrado No OK'
+    END AS compliance_estado
+  FROM caretrack
+),
+
+-- ######################################################################################
+-- 2c · 04 · SITE WEB: SESIONES, SOLICITUDES, EVENTOS (pasos 03, 05 y 06)
+--
+-- QUÉ RESUELVE
+--   Lleva el formulario web nuevo (el site) a una fila por billing: si lo empezó, en qué paso quedó y si lo envió a Care.
+--
+-- DE DÓNDE LEE
+--   - peya-data-origins-pro.cl_digital_account.pj_sesiones → sesiones (sale de raw_digital_account.pj_sesiones_raw, planilla).
+--   - peya-data-origins-pro.cl_digital_account.pj_tablero  → solicitudes enviadas (sale de pj_tablero_raw).
+--   - peya-data-origins-pro.cl_digital_account.pj_events   → eventos del front (sale de pj_events_raw).
+--   - peya-data-origins-pro.cl_billing_2.account, peya-bi-tools-pro.il_core.dim_partner → CUIT → billing.
+--
+-- CTEs QUE DEJA
+--   site_sesiones_src, site_tablero_src → última versión de cada sesión / solicitud (las tablas se recargan).
+--   cuit_billing          → CUIT → billing (un CUIT con varios billings se asigna a todos).
+--   site_eventos_sesion   → eventos resumidos por sesión.
+--   site_por_billing      → estado del site por billing (la sesión más reciente manda).
+--   site_tablero_billing  → solicitudes por billing.
+--
+-- REGLAS CLAVE
+--   - Site iniciado y no enviado → 03. Solicitud enviada → 05. Enviada a Care → 06.
+--   - El site no deja avanzar con errores: el 04 (con errores) es solo del formulario viejo.
+--   - Sesiones que no pasaron el paso 1 no tienen CUIT: no se pueden asignar a un billing.
+-- ######################################################################################
+-- =====================================================================================
+-- 3b. SITE WEB PJ (BigQuery: pj_sesiones, pj_events, pj_tablero)
+--     Convive con el formulario viejo:
+--       * site iniciado y no enviado           -> 03 (inició el site, sin enviar)
+--       * el site NO deja avanzar con errores -> el 04 (con errores) sigue siendo solo del form
+--       * solicitud enviada desde el site      -> 05 (completado OK)
+--       * solicitud del site enviada a Care    -> 06
+--     Las sesiones que no pasaron el paso 1 no tienen CUIT y no se pueden asignar a un billing.
+-- =====================================================================================
+
+-- Sesiones del site: última versión de cada sesión (las tablas se cargan con _ingested_at)
+site_sesiones_src AS (
+  SELECT
+    CAST(s.codigo_hash AS STRING)                         AS session_hash,   -- código para retomar la sesión (no es el id de la sesión)
+    COALESCE(JSON_VALUE(s.borrador, '$.id'), CAST(s.codigo_hash AS STRING)) AS session_id,   -- id de la sesión (columna Sesión): con este se cruzan los eventos
+    REGEXP_REPLACE(CAST(s.cuit AS STRING), r'[^0-9]', '') AS cuit,           -- vacío si no pasó el paso 1
+    CAST(s.paso AS STRING)                                AS paso,           -- COMPANY / PERSON / DOCUMENTS / BENEFICIARIES / REVIEW / SUBMITTED
+    CAST(s.estado AS STRING)                              AS estado,
+    CAST(s.n_solicitud AS STRING)                         AS case_id,
+    COALESCE(SAFE_CAST(s.creada AS TIMESTAMP), SAFE.PARSE_TIMESTAMP('%d/%m/%Y %H:%M:%S', TRIM(CAST(s.creada AS STRING))), SAFE.PARSE_TIMESTAMP('%d/%m/%Y, %H:%M:%S', TRIM(CAST(s.creada AS STRING))), SAFE.PARSE_TIMESTAMP('%d/%m/%Y %H:%M', TRIM(CAST(s.creada AS STRING))), SAFE.PARSE_TIMESTAMP('%d/%m/%Y, %H:%M', TRIM(CAST(s.creada AS STRING))), SAFE.PARSE_TIMESTAMP('%d/%m/%Y', TRIM(CAST(s.creada AS STRING))), SAFE.PARSE_TIMESTAMP('%Y-%m-%d %H:%M:%S', TRIM(CAST(s.creada AS STRING))), SAFE.PARSE_TIMESTAMP('%Y-%m-%dT%H:%M:%S', TRIM(CAST(s.creada AS STRING)))) AS creada_ts,
+    COALESCE(SAFE_CAST(s.ultima_actividad AS TIMESTAMP), SAFE.PARSE_TIMESTAMP('%d/%m/%Y %H:%M:%S', TRIM(CAST(s.ultima_actividad AS STRING))), SAFE.PARSE_TIMESTAMP('%d/%m/%Y, %H:%M:%S', TRIM(CAST(s.ultima_actividad AS STRING))), SAFE.PARSE_TIMESTAMP('%d/%m/%Y %H:%M', TRIM(CAST(s.ultima_actividad AS STRING))), SAFE.PARSE_TIMESTAMP('%d/%m/%Y, %H:%M', TRIM(CAST(s.ultima_actividad AS STRING))), SAFE.PARSE_TIMESTAMP('%d/%m/%Y', TRIM(CAST(s.ultima_actividad AS STRING))), SAFE.PARSE_TIMESTAMP('%Y-%m-%d %H:%M:%S', TRIM(CAST(s.ultima_actividad AS STRING))), SAFE.PARSE_TIMESTAMP('%Y-%m-%dT%H:%M:%S', TRIM(CAST(s.ultima_actividad AS STRING)))) AS ultima_actividad_ts
+  FROM `peya-data-origins-pro.cl_digital_account.pj_sesiones` s
+  WHERE s.codigo_hash IS NOT NULL
+    AND NULLIF(JSON_VALUE(s.borrador, '$.testCase'), '') IS NULL               -- saca las sesiones de prueba
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY s.codigo_hash ORDER BY s._ingested_at DESC) = 1
+),
+
+-- Tablero del site: última versión de cada solicitud
+site_tablero_src AS (
+  SELECT
+    CAST(t.n_solicitud AS STRING)                         AS case_id,
+    REGEXP_REPLACE(CAST(t.cuit AS STRING), r'[^0-9]', '') AS cuit,
+    CAST(t.estado AS STRING)                              AS estado,         -- ej.: 'Enviada a Care'
+    CAST(t.paso AS STRING)                                AS paso,           -- Documentos / Revisión / Enviada ...
+    COALESCE(SAFE_CAST(t.creada AS TIMESTAMP), SAFE.PARSE_TIMESTAMP('%d/%m/%Y %H:%M:%S', TRIM(CAST(t.creada AS STRING))), SAFE.PARSE_TIMESTAMP('%d/%m/%Y, %H:%M:%S', TRIM(CAST(t.creada AS STRING))), SAFE.PARSE_TIMESTAMP('%d/%m/%Y %H:%M', TRIM(CAST(t.creada AS STRING))), SAFE.PARSE_TIMESTAMP('%d/%m/%Y, %H:%M', TRIM(CAST(t.creada AS STRING))), SAFE.PARSE_TIMESTAMP('%d/%m/%Y', TRIM(CAST(t.creada AS STRING))), SAFE.PARSE_TIMESTAMP('%Y-%m-%d %H:%M:%S', TRIM(CAST(t.creada AS STRING))), SAFE.PARSE_TIMESTAMP('%Y-%m-%dT%H:%M:%S', TRIM(CAST(t.creada AS STRING)))) AS creada_ts,
+    COALESCE(SAFE_CAST(t.actualizada AS TIMESTAMP), SAFE.PARSE_TIMESTAMP('%d/%m/%Y %H:%M:%S', TRIM(CAST(t.actualizada AS STRING))), SAFE.PARSE_TIMESTAMP('%d/%m/%Y, %H:%M:%S', TRIM(CAST(t.actualizada AS STRING))), SAFE.PARSE_TIMESTAMP('%d/%m/%Y %H:%M', TRIM(CAST(t.actualizada AS STRING))), SAFE.PARSE_TIMESTAMP('%d/%m/%Y, %H:%M', TRIM(CAST(t.actualizada AS STRING))), SAFE.PARSE_TIMESTAMP('%d/%m/%Y', TRIM(CAST(t.actualizada AS STRING))), SAFE.PARSE_TIMESTAMP('%Y-%m-%d %H:%M:%S', TRIM(CAST(t.actualizada AS STRING))), SAFE.PARSE_TIMESTAMP('%Y-%m-%dT%H:%M:%S', TRIM(CAST(t.actualizada AS STRING)))) AS actualizada_ts,
+    COALESCE(SAFE_CAST(t.enviada_a_care AS TIMESTAMP), SAFE.PARSE_TIMESTAMP('%d/%m/%Y %H:%M:%S', TRIM(CAST(t.enviada_a_care AS STRING))), SAFE.PARSE_TIMESTAMP('%d/%m/%Y, %H:%M:%S', TRIM(CAST(t.enviada_a_care AS STRING))), SAFE.PARSE_TIMESTAMP('%d/%m/%Y %H:%M', TRIM(CAST(t.enviada_a_care AS STRING))), SAFE.PARSE_TIMESTAMP('%d/%m/%Y, %H:%M', TRIM(CAST(t.enviada_a_care AS STRING))), SAFE.PARSE_TIMESTAMP('%d/%m/%Y', TRIM(CAST(t.enviada_a_care AS STRING))), SAFE.PARSE_TIMESTAMP('%Y-%m-%d %H:%M:%S', TRIM(CAST(t.enviada_a_care AS STRING))), SAFE.PARSE_TIMESTAMP('%Y-%m-%dT%H:%M:%S', TRIM(CAST(t.enviada_a_care AS STRING)))) AS enviada_care_ts,
+    -- por si enviada_a_care viene como SI/NO o texto en vez de fecha
+    COALESCE(UPPER(TRIM(CAST(t.enviada_a_care AS STRING))) NOT IN ('', 'NO', 'FALSE', '0'), FALSE) AS enviada_care_flag
+  FROM `peya-data-origins-pro.cl_digital_account.pj_tablero` t
+  WHERE t.n_solicitud IS NOT NULL
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY t.n_solicitud ORDER BY t._ingested_at DESC) = 1
+),
+
+-- CUIT -> billing (un CUIT puede tener más de un billing: se asigna a todos)
+cuit_billing AS (
+  SELECT DISTINCT cuit, billing_id
+  FROM (
+    SELECT
+      REGEXP_REPLACE(CAST(a.company_number AS STRING), r'[^0-9]', '') AS cuit,
+      CAST(a.billing_info_id AS STRING) AS billing_id
+    FROM `peya-data-origins-pro.cl_billing_2.account` a
+    WHERE a.country_id = 3
+      AND a.is_test = FALSE
+      AND a.company_number IS NOT NULL
+    UNION ALL
+    SELECT
+      REGEXP_REPLACE(CAST(dp.billingInfo.rut AS STRING), r'[^0-9]', '') AS cuit,
+      CAST(dp.billingInfo.billing_info_id AS STRING) AS billing_id
+    FROM `peya-bi-tools-pro.il_core.dim_partner` dp
+    WHERE dp.billingInfo.billing_info_id IS NOT NULL
+      AND dp.billingInfo.rut IS NOT NULL
+  )
+  WHERE LENGTH(cuit) = 11
+),
+
+-- Eventos de FE resumidos por sesión (session_id = primeros 16 caracteres del hash de la sesión)
+site_eventos_sesion AS (
+  SELECT
+    CAST(e.session_id AS STRING) AS session_id_corto,
+    MIN(IF(e.event = 'SESSION_STARTED', SAFE_CAST(e.timestamp AS TIMESTAMP), NULL)) AS inicio_ts,
+    MAX(IF(e.event = 'CASE_SUBMITTED',  SAFE_CAST(e.timestamp AS TIMESTAMP), NULL)) AS enviado_ts,
+    COUNT(DISTINCT IF(e.event = 'ERROR_SHOWN', CONCAT(CAST(e.timestamp AS STRING), '|', IFNULL(e.rule_code, '')), NULL)) AS cant_errores,  -- distinct: la tabla se recarga
+    ARRAY_AGG(IF(e.event = 'ERROR_SHOWN', CONCAT(e.step, ': ', e.rule_code), NULL)
+              IGNORE NULLS ORDER BY e.timestamp DESC LIMIT 1)[SAFE_OFFSET(0)] AS ultimo_error
+  FROM `peya-data-origins-pro.cl_digital_account.pj_events` e
+  WHERE UPPER(IFNULL(e.environment, '')) NOT IN ('TEST', 'DEV', 'QA', 'STAGING')   -- producción (el valor exacto puede ser PROD / PRD / production)
+  GROUP BY 1
+),
+
+-- Resumen del site por billing (la sesión con actividad más reciente manda el paso actual)
+site_por_billing AS (
+  SELECT
+    cb.billing_id,
+    COUNT(DISTINCT s.session_hash)                                   AS site_sesiones,
+    MIN(COALESCE(se.inicio_ts, s.creada_ts))                         AS site_inicio_ts,
+    MAX(COALESCE(se.enviado_ts, IF(UPPER(s.paso) IN ('SUBMITTED', 'ENVIADA'), s.ultima_actividad_ts, NULL))) AS site_enviado_ts,
+    MAX(s.ultima_actividad_ts)                                       AS site_ultima_actividad_ts,
+    LOGICAL_OR(UPPER(IFNULL(s.estado, '')) NOT IN ('ABANDONADA', 'ABANDONED', 'VENCIDA', 'EXPIRED', 'ENVIADA', 'SUBMITTED')
+               AND UPPER(IFNULL(s.paso, '')) NOT IN ('SUBMITTED', 'ENVIADA')) AS site_en_curso,
+    SUM(COALESCE(se.cant_errores, 0))                                AS site_cant_errores,
+    ARRAY_AGG(se.ultimo_error IGNORE NULLS ORDER BY s.ultima_actividad_ts DESC LIMIT 1)[SAFE_OFFSET(0)] AS site_ultimo_error,
+    ARRAY_AGG(s.paso IGNORE NULLS ORDER BY s.ultima_actividad_ts DESC LIMIT 1)[SAFE_OFFSET(0)]       AS site_paso_actual,
+    ARRAY_AGG(s.case_id IGNORE NULLS ORDER BY s.ultima_actividad_ts DESC LIMIT 1)[SAFE_OFFSET(0)]    AS site_case_id
+  FROM site_sesiones_src s
+  INNER JOIN cuit_billing cb ON cb.cuit = s.cuit
+  LEFT JOIN site_eventos_sesion se ON se.session_id_corto IN (SUBSTR(s.session_id, 1, 16), s.session_id)
+  GROUP BY 1
+),
+
+-- Solicitudes del site (tablero) por billing
+site_tablero_billing AS (
+  SELECT
+    cb.billing_id,
+    MIN(t.creada_ts) AS site_solicitud_ts,                                  -- solicitud creada (En curso, Abandonada o Enviada)
+    LOGICAL_OR(t.estado = 'En curso') AS site_en_curso,                       -- FALSE = Abandonada
+    LOGICAL_OR(t.estado = 'Enviada a Care' OR UPPER(t.paso) IN ('ENVIADA', 'SUBMITTED') OR t.enviada_care_ts IS NOT NULL) AS site_enviada,
+    MAX(COALESCE(t.enviada_care_ts,
+                 IF(t.estado = 'Enviada a Care' OR UPPER(t.paso) IN ('ENVIADA', 'SUBMITTED'),
+                    COALESCE(t.actualizada_ts, t.creada_ts), NULL))) AS site_enviada_care_ts,
+    ARRAY_AGG(t.estado IGNORE NULLS ORDER BY t.actualizada_ts DESC LIMIT 1)[SAFE_OFFSET(0)]          AS site_estado_solicitud,
+    ARRAY_AGG(t.case_id IGNORE NULLS ORDER BY t.actualizada_ts DESC LIMIT 1)[SAFE_OFFSET(0)]         AS site_case_id_tablero
+  FROM site_tablero_src t
+  INNER JOIN cuit_billing cb ON cb.cuit = t.cuit
+  GROUP BY 1
+),
+
+-- ######################################################################################
+-- 2d · 05 · CARE SITE (pj_care_site, planilla de Care del site)
+--
+-- QUÉ RESUELVE
+--   Todos los análisis de Care del site de cada billing, en un solo texto (care_hist). El Code.gs elige cuál vale.
+--   Hoy la planilla está CONGELADA: el seguimiento vivo de Care sale de Hero Care (parte 5d), que manda sobre esto.
+--
+-- DE DÓNDE LEE
+--   - peya-data-origins-pro.raw_digital_account.pj_care_site → una fila por análisis (planilla cargada a BigQuery).
+--
+-- CTEs QUE DEJA
+--   care_site_raw     → la tabla leída como JSON (así no importa si las columnas cambian de mayúscula / minúscula).
+--   care_site_filas   → una fila por análisis con sus fechas y estado.
+--   care_site_billing → por billing: care_hist = análisis separados por '|', campos separados por '~':
+--                       estado~fecha~cierre~ini_analisis~ini_screening~fin_screening~escalado~escalado_tipo~ticket~resultado~fin_pdf~escalado_screening~fin_carga_docs
+--
+-- REGLAS CLAVE
+--   - Duplicados (CR4 '%duplicad%') se ignoran.
+--   - Estado por CR4: satisfactorio = aprobado; fallido / doc adulterado / otro CR4 = fallido; escalado (no screening) = abierto escalado.
+--   - Fechas en 'dd/mm/aaaa, hh:mm:ss' (hora local). Fecha_y_Hora a veces viene m/d y a veces d/m:
+--     se usa la lectura más cercana al inicio del análisis.
+-- ######################################################################################
+-- =====================================================================================
+-- 3c. ANÁLISIS DE CARE DEL SITE (raw_digital_account.pj_care_site), desde el 13/11/2026 (arranque del site)
+--     Una fila por análisis. Inicio_An__lisis = Care empieza a analizar. Resultado_Global = APROBADO / RECHAZADO / escalado.
+--     Fechas de análisis en 'dd/mm/aaaa, hh:mm:ss' (hora local); Fecha_y_Hora a veces m/d y a veces d/m:
+--     se usa la lectura que queda más cerca del inicio del análisis.
+--     Fin de Care = Fin_Carga_Docs (si no viene, la hora más tarde de la fila). APROBADO* = satisfactorio; cualquier otro resultado
+--     (RECHAZADO, Match positivo, Escalado a TDV / Compliance / Canal...) = fallido; vacío = abierto.
+-- =====================================================================================
+care_site_raw AS (
+  SELECT
+    REGEXP_REPLACE(COALESCE(JSON_VALUE(c.j, '$.cuit_validado_arca'), JSON_VALUE(c.j, '$.CUIT_Validado__ARCA_')), r'[^0-9]', '') AS cuit,
+    REGEXP_REPLACE(COALESCE(JSON_VALUE(c.j, '$.ticket_id'), JSON_VALUE(c.j, '$.Ticket_ID')), r'[~|]', '') AS ticket,
+    UPPER(TRIM(REGEXP_REPLACE(COALESCE(JSON_VALUE(c.j, '$.resultado_global'), JSON_VALUE(c.j, '$.Resultado_Global')), r'[~|]', ''))) AS resultado,
+    LOWER(REGEXP_REPLACE(IFNULL(COALESCE(JSON_VALUE(c.j, '$.cr4'), JSON_VALUE(c.j, '$.CR4')), ''), r'\s', '')) AS cr4,   -- CR4: si está, manda sobre el Resultado Global
+    COALESCE(SAFE_CAST(TRIM(COALESCE(JSON_VALUE(c.j, '$.fecha_y_hora'), JSON_VALUE(c.j, '$.Fecha_y_Hora'))) AS DATETIME), DATETIME(SAFE_CAST(TRIM(COALESCE(JSON_VALUE(c.j, '$.fecha_y_hora'), JSON_VALUE(c.j, '$.Fecha_y_Hora'))) AS TIMESTAMP), 'America/Argentina/Buenos_Aires'), SAFE.PARSE_DATETIME('%m/%d/%Y %H:%M:%S', TRIM(COALESCE(JSON_VALUE(c.j, '$.fecha_y_hora'), JSON_VALUE(c.j, '$.Fecha_y_Hora'))))) AS fecha_md,
+    COALESCE(SAFE_CAST(TRIM(COALESCE(JSON_VALUE(c.j, '$.fecha_y_hora'), JSON_VALUE(c.j, '$.Fecha_y_Hora'))) AS DATETIME), DATETIME(SAFE_CAST(TRIM(COALESCE(JSON_VALUE(c.j, '$.fecha_y_hora'), JSON_VALUE(c.j, '$.Fecha_y_Hora'))) AS TIMESTAMP), 'America/Argentina/Buenos_Aires'), SAFE.PARSE_DATETIME('%d/%m/%Y %H:%M:%S', TRIM(COALESCE(JSON_VALUE(c.j, '$.fecha_y_hora'), JSON_VALUE(c.j, '$.Fecha_y_Hora'))))) AS fecha_dm,
+    COALESCE(SAFE_CAST(TRIM(COALESCE(JSON_VALUE(c.j, '$.inicio_analisis'), JSON_VALUE(c.j, '$.Inicio_An__lisis'))) AS DATETIME), DATETIME(SAFE_CAST(TRIM(COALESCE(JSON_VALUE(c.j, '$.inicio_analisis'), JSON_VALUE(c.j, '$.Inicio_An__lisis'))) AS TIMESTAMP), 'America/Argentina/Buenos_Aires'), SAFE.PARSE_DATETIME('%d/%m/%Y, %H:%M:%S', TRIM(COALESCE(JSON_VALUE(c.j, '$.inicio_analisis'), JSON_VALUE(c.j, '$.Inicio_An__lisis')))), SAFE.PARSE_DATETIME('%d/%m/%Y %H:%M:%S', TRIM(COALESCE(JSON_VALUE(c.j, '$.inicio_analisis'), JSON_VALUE(c.j, '$.Inicio_An__lisis')))), SAFE.PARSE_DATETIME('%d/%m/%Y, %H:%M', TRIM(COALESCE(JSON_VALUE(c.j, '$.inicio_analisis'), JSON_VALUE(c.j, '$.Inicio_An__lisis')))), SAFE.PARSE_DATETIME('%d/%m/%Y %H:%M', TRIM(COALESCE(JSON_VALUE(c.j, '$.inicio_analisis'), JSON_VALUE(c.j, '$.Inicio_An__lisis')))), SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', TRIM(COALESCE(JSON_VALUE(c.j, '$.inicio_analisis'), JSON_VALUE(c.j, '$.Inicio_An__lisis')))), SAFE.PARSE_DATETIME('%Y-%m-%dT%H:%M:%S', TRIM(COALESCE(JSON_VALUE(c.j, '$.inicio_analisis'), JSON_VALUE(c.j, '$.Inicio_An__lisis'))))) AS ini_analisis,
+    COALESCE(SAFE_CAST(TRIM(COALESCE(JSON_VALUE(c.j, '$.fin_pdf'), JSON_VALUE(c.j, '$.Fin_PDF'))) AS DATETIME), DATETIME(SAFE_CAST(TRIM(COALESCE(JSON_VALUE(c.j, '$.fin_pdf'), JSON_VALUE(c.j, '$.Fin_PDF'))) AS TIMESTAMP), 'America/Argentina/Buenos_Aires'), SAFE.PARSE_DATETIME('%d/%m/%Y, %H:%M:%S', TRIM(COALESCE(JSON_VALUE(c.j, '$.fin_pdf'), JSON_VALUE(c.j, '$.Fin_PDF')))), SAFE.PARSE_DATETIME('%d/%m/%Y %H:%M:%S', TRIM(COALESCE(JSON_VALUE(c.j, '$.fin_pdf'), JSON_VALUE(c.j, '$.Fin_PDF')))), SAFE.PARSE_DATETIME('%d/%m/%Y, %H:%M', TRIM(COALESCE(JSON_VALUE(c.j, '$.fin_pdf'), JSON_VALUE(c.j, '$.Fin_PDF')))), SAFE.PARSE_DATETIME('%d/%m/%Y %H:%M', TRIM(COALESCE(JSON_VALUE(c.j, '$.fin_pdf'), JSON_VALUE(c.j, '$.Fin_PDF')))), SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', TRIM(COALESCE(JSON_VALUE(c.j, '$.fin_pdf'), JSON_VALUE(c.j, '$.Fin_PDF')))), SAFE.PARSE_DATETIME('%Y-%m-%dT%H:%M:%S', TRIM(COALESCE(JSON_VALUE(c.j, '$.fin_pdf'), JSON_VALUE(c.j, '$.Fin_PDF'))))) AS fin_pdf,
+    COALESCE(SAFE_CAST(TRIM(COALESCE(JSON_VALUE(c.j, '$.inicio_screening'), JSON_VALUE(c.j, '$.Inicio_Screening'))) AS DATETIME), DATETIME(SAFE_CAST(TRIM(COALESCE(JSON_VALUE(c.j, '$.inicio_screening'), JSON_VALUE(c.j, '$.Inicio_Screening'))) AS TIMESTAMP), 'America/Argentina/Buenos_Aires'), SAFE.PARSE_DATETIME('%d/%m/%Y, %H:%M:%S', TRIM(COALESCE(JSON_VALUE(c.j, '$.inicio_screening'), JSON_VALUE(c.j, '$.Inicio_Screening')))), SAFE.PARSE_DATETIME('%d/%m/%Y %H:%M:%S', TRIM(COALESCE(JSON_VALUE(c.j, '$.inicio_screening'), JSON_VALUE(c.j, '$.Inicio_Screening')))), SAFE.PARSE_DATETIME('%d/%m/%Y, %H:%M', TRIM(COALESCE(JSON_VALUE(c.j, '$.inicio_screening'), JSON_VALUE(c.j, '$.Inicio_Screening')))), SAFE.PARSE_DATETIME('%d/%m/%Y %H:%M', TRIM(COALESCE(JSON_VALUE(c.j, '$.inicio_screening'), JSON_VALUE(c.j, '$.Inicio_Screening')))), SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', TRIM(COALESCE(JSON_VALUE(c.j, '$.inicio_screening'), JSON_VALUE(c.j, '$.Inicio_Screening')))), SAFE.PARSE_DATETIME('%Y-%m-%dT%H:%M:%S', TRIM(COALESCE(JSON_VALUE(c.j, '$.inicio_screening'), JSON_VALUE(c.j, '$.Inicio_Screening'))))) AS ini_scr,
+    COALESCE(SAFE_CAST(TRIM(COALESCE(JSON_VALUE(c.j, '$.fin_screening'), JSON_VALUE(c.j, '$.Fin_Screening'))) AS DATETIME), DATETIME(SAFE_CAST(TRIM(COALESCE(JSON_VALUE(c.j, '$.fin_screening'), JSON_VALUE(c.j, '$.Fin_Screening'))) AS TIMESTAMP), 'America/Argentina/Buenos_Aires'), SAFE.PARSE_DATETIME('%d/%m/%Y, %H:%M:%S', TRIM(COALESCE(JSON_VALUE(c.j, '$.fin_screening'), JSON_VALUE(c.j, '$.Fin_Screening')))), SAFE.PARSE_DATETIME('%d/%m/%Y %H:%M:%S', TRIM(COALESCE(JSON_VALUE(c.j, '$.fin_screening'), JSON_VALUE(c.j, '$.Fin_Screening')))), SAFE.PARSE_DATETIME('%d/%m/%Y, %H:%M', TRIM(COALESCE(JSON_VALUE(c.j, '$.fin_screening'), JSON_VALUE(c.j, '$.Fin_Screening')))), SAFE.PARSE_DATETIME('%d/%m/%Y %H:%M', TRIM(COALESCE(JSON_VALUE(c.j, '$.fin_screening'), JSON_VALUE(c.j, '$.Fin_Screening')))), SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', TRIM(COALESCE(JSON_VALUE(c.j, '$.fin_screening'), JSON_VALUE(c.j, '$.Fin_Screening')))), SAFE.PARSE_DATETIME('%Y-%m-%dT%H:%M:%S', TRIM(COALESCE(JSON_VALUE(c.j, '$.fin_screening'), JSON_VALUE(c.j, '$.Fin_Screening'))))) AS fin_scr,
+    COALESCE(SAFE_CAST(TRIM(COALESCE(JSON_VALUE(c.j, '$.inicio_carga_docs'), JSON_VALUE(c.j, '$.Inicio_Carga_Docs'))) AS DATETIME), DATETIME(SAFE_CAST(TRIM(COALESCE(JSON_VALUE(c.j, '$.inicio_carga_docs'), JSON_VALUE(c.j, '$.Inicio_Carga_Docs'))) AS TIMESTAMP), 'America/Argentina/Buenos_Aires'), SAFE.PARSE_DATETIME('%d/%m/%Y, %H:%M:%S', TRIM(COALESCE(JSON_VALUE(c.j, '$.inicio_carga_docs'), JSON_VALUE(c.j, '$.Inicio_Carga_Docs')))), SAFE.PARSE_DATETIME('%d/%m/%Y %H:%M:%S', TRIM(COALESCE(JSON_VALUE(c.j, '$.inicio_carga_docs'), JSON_VALUE(c.j, '$.Inicio_Carga_Docs')))), SAFE.PARSE_DATETIME('%d/%m/%Y, %H:%M', TRIM(COALESCE(JSON_VALUE(c.j, '$.inicio_carga_docs'), JSON_VALUE(c.j, '$.Inicio_Carga_Docs')))), SAFE.PARSE_DATETIME('%d/%m/%Y %H:%M', TRIM(COALESCE(JSON_VALUE(c.j, '$.inicio_carga_docs'), JSON_VALUE(c.j, '$.Inicio_Carga_Docs')))), SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', TRIM(COALESCE(JSON_VALUE(c.j, '$.inicio_carga_docs'), JSON_VALUE(c.j, '$.Inicio_Carga_Docs')))), SAFE.PARSE_DATETIME('%Y-%m-%dT%H:%M:%S', TRIM(COALESCE(JSON_VALUE(c.j, '$.inicio_carga_docs'), JSON_VALUE(c.j, '$.Inicio_Carga_Docs'))))) AS ini_docs,
+    COALESCE(SAFE_CAST(TRIM(COALESCE(JSON_VALUE(c.j, '$.fin_carga_docs'), JSON_VALUE(c.j, '$.Fin_Carga_Docs'))) AS DATETIME), DATETIME(SAFE_CAST(TRIM(COALESCE(JSON_VALUE(c.j, '$.fin_carga_docs'), JSON_VALUE(c.j, '$.Fin_Carga_Docs'))) AS TIMESTAMP), 'America/Argentina/Buenos_Aires'), SAFE.PARSE_DATETIME('%d/%m/%Y, %H:%M:%S', TRIM(COALESCE(JSON_VALUE(c.j, '$.fin_carga_docs'), JSON_VALUE(c.j, '$.Fin_Carga_Docs')))), SAFE.PARSE_DATETIME('%d/%m/%Y %H:%M:%S', TRIM(COALESCE(JSON_VALUE(c.j, '$.fin_carga_docs'), JSON_VALUE(c.j, '$.Fin_Carga_Docs')))), SAFE.PARSE_DATETIME('%d/%m/%Y, %H:%M', TRIM(COALESCE(JSON_VALUE(c.j, '$.fin_carga_docs'), JSON_VALUE(c.j, '$.Fin_Carga_Docs')))), SAFE.PARSE_DATETIME('%d/%m/%Y %H:%M', TRIM(COALESCE(JSON_VALUE(c.j, '$.fin_carga_docs'), JSON_VALUE(c.j, '$.Fin_Carga_Docs')))), SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', TRIM(COALESCE(JSON_VALUE(c.j, '$.fin_carga_docs'), JSON_VALUE(c.j, '$.Fin_Carga_Docs')))), SAFE.PARSE_DATETIME('%Y-%m-%dT%H:%M:%S', TRIM(COALESCE(JSON_VALUE(c.j, '$.fin_carga_docs'), JSON_VALUE(c.j, '$.Fin_Carga_Docs'))))) AS fin_docs,
+    COALESCE(SAFE_CAST(TRIM(COALESCE(JSON_VALUE(c.j, '$.escalado_screening'), JSON_VALUE(c.j, '$.Escalado_Screening'))) AS DATETIME), DATETIME(SAFE_CAST(TRIM(COALESCE(JSON_VALUE(c.j, '$.escalado_screening'), JSON_VALUE(c.j, '$.Escalado_Screening'))) AS TIMESTAMP), 'America/Argentina/Buenos_Aires'), SAFE.PARSE_DATETIME('%d/%m/%Y, %H:%M:%S', TRIM(COALESCE(JSON_VALUE(c.j, '$.escalado_screening'), JSON_VALUE(c.j, '$.Escalado_Screening')))), SAFE.PARSE_DATETIME('%d/%m/%Y %H:%M:%S', TRIM(COALESCE(JSON_VALUE(c.j, '$.escalado_screening'), JSON_VALUE(c.j, '$.Escalado_Screening')))), SAFE.PARSE_DATETIME('%d/%m/%Y, %H:%M', TRIM(COALESCE(JSON_VALUE(c.j, '$.escalado_screening'), JSON_VALUE(c.j, '$.Escalado_Screening')))), SAFE.PARSE_DATETIME('%d/%m/%Y %H:%M', TRIM(COALESCE(JSON_VALUE(c.j, '$.escalado_screening'), JSON_VALUE(c.j, '$.Escalado_Screening')))), SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', TRIM(COALESCE(JSON_VALUE(c.j, '$.escalado_screening'), JSON_VALUE(c.j, '$.Escalado_Screening')))), SAFE.PARSE_DATETIME('%Y-%m-%dT%H:%M:%S', TRIM(COALESCE(JSON_VALUE(c.j, '$.escalado_screening'), JSON_VALUE(c.j, '$.Escalado_Screening'))))) AS esc_scr,
+    COALESCE(SAFE_CAST(TRIM(COALESCE(JSON_VALUE(c.j, '$.escalado_compliance'), JSON_VALUE(c.j, '$.Escalado_Compliance'))) AS DATETIME), DATETIME(SAFE_CAST(TRIM(COALESCE(JSON_VALUE(c.j, '$.escalado_compliance'), JSON_VALUE(c.j, '$.Escalado_Compliance'))) AS TIMESTAMP), 'America/Argentina/Buenos_Aires'), SAFE.PARSE_DATETIME('%d/%m/%Y, %H:%M:%S', TRIM(COALESCE(JSON_VALUE(c.j, '$.escalado_compliance'), JSON_VALUE(c.j, '$.Escalado_Compliance')))), SAFE.PARSE_DATETIME('%d/%m/%Y %H:%M:%S', TRIM(COALESCE(JSON_VALUE(c.j, '$.escalado_compliance'), JSON_VALUE(c.j, '$.Escalado_Compliance')))), SAFE.PARSE_DATETIME('%d/%m/%Y, %H:%M', TRIM(COALESCE(JSON_VALUE(c.j, '$.escalado_compliance'), JSON_VALUE(c.j, '$.Escalado_Compliance')))), SAFE.PARSE_DATETIME('%d/%m/%Y %H:%M', TRIM(COALESCE(JSON_VALUE(c.j, '$.escalado_compliance'), JSON_VALUE(c.j, '$.Escalado_Compliance')))), SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', TRIM(COALESCE(JSON_VALUE(c.j, '$.escalado_compliance'), JSON_VALUE(c.j, '$.Escalado_Compliance')))), SAFE.PARSE_DATETIME('%Y-%m-%dT%H:%M:%S', TRIM(COALESCE(JSON_VALUE(c.j, '$.escalado_compliance'), JSON_VALUE(c.j, '$.Escalado_Compliance'))))) AS esc_comp,
+    COALESCE(SAFE_CAST(TRIM(COALESCE(JSON_VALUE(c.j, '$.escalado_tdv'), JSON_VALUE(c.j, '$.Escalado_TDV'))) AS DATETIME), DATETIME(SAFE_CAST(TRIM(COALESCE(JSON_VALUE(c.j, '$.escalado_tdv'), JSON_VALUE(c.j, '$.Escalado_TDV'))) AS TIMESTAMP), 'America/Argentina/Buenos_Aires'), SAFE.PARSE_DATETIME('%d/%m/%Y, %H:%M:%S', TRIM(COALESCE(JSON_VALUE(c.j, '$.escalado_tdv'), JSON_VALUE(c.j, '$.Escalado_TDV')))), SAFE.PARSE_DATETIME('%d/%m/%Y %H:%M:%S', TRIM(COALESCE(JSON_VALUE(c.j, '$.escalado_tdv'), JSON_VALUE(c.j, '$.Escalado_TDV')))), SAFE.PARSE_DATETIME('%d/%m/%Y, %H:%M', TRIM(COALESCE(JSON_VALUE(c.j, '$.escalado_tdv'), JSON_VALUE(c.j, '$.Escalado_TDV')))), SAFE.PARSE_DATETIME('%d/%m/%Y %H:%M', TRIM(COALESCE(JSON_VALUE(c.j, '$.escalado_tdv'), JSON_VALUE(c.j, '$.Escalado_TDV')))), SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', TRIM(COALESCE(JSON_VALUE(c.j, '$.escalado_tdv'), JSON_VALUE(c.j, '$.Escalado_TDV')))), SAFE.PARSE_DATETIME('%Y-%m-%dT%H:%M:%S', TRIM(COALESCE(JSON_VALUE(c.j, '$.escalado_tdv'), JSON_VALUE(c.j, '$.Escalado_TDV'))))) AS esc_tdv,
+    COALESCE(SAFE_CAST(TRIM(COALESCE(JSON_VALUE(c.j, '$.escalado_partner'), JSON_VALUE(c.j, '$.Escalado_Partner'))) AS DATETIME), DATETIME(SAFE_CAST(TRIM(COALESCE(JSON_VALUE(c.j, '$.escalado_partner'), JSON_VALUE(c.j, '$.Escalado_Partner'))) AS TIMESTAMP), 'America/Argentina/Buenos_Aires'), SAFE.PARSE_DATETIME('%d/%m/%Y, %H:%M:%S', TRIM(COALESCE(JSON_VALUE(c.j, '$.escalado_partner'), JSON_VALUE(c.j, '$.Escalado_Partner')))), SAFE.PARSE_DATETIME('%d/%m/%Y %H:%M:%S', TRIM(COALESCE(JSON_VALUE(c.j, '$.escalado_partner'), JSON_VALUE(c.j, '$.Escalado_Partner')))), SAFE.PARSE_DATETIME('%d/%m/%Y, %H:%M', TRIM(COALESCE(JSON_VALUE(c.j, '$.escalado_partner'), JSON_VALUE(c.j, '$.Escalado_Partner')))), SAFE.PARSE_DATETIME('%d/%m/%Y %H:%M', TRIM(COALESCE(JSON_VALUE(c.j, '$.escalado_partner'), JSON_VALUE(c.j, '$.Escalado_Partner')))), SAFE.PARSE_DATETIME('%Y-%m-%d %H:%M:%S', TRIM(COALESCE(JSON_VALUE(c.j, '$.escalado_partner'), JSON_VALUE(c.j, '$.Escalado_Partner')))), SAFE.PARSE_DATETIME('%Y-%m-%dT%H:%M:%S', TRIM(COALESCE(JSON_VALUE(c.j, '$.escalado_partner'), JSON_VALUE(c.j, '$.Escalado_Partner'))))) AS esc_partner
+  -- cada fila como JSON: si el sheet cambia o le falta una columna, queda vacía en vez de romper la query
+  FROM (SELECT TO_JSON_STRING(t) AS j FROM `peya-data-origins-pro.raw_digital_account.pj_care_site` t) c
+),
+
+care_site_filas AS (
+  SELECT
+    r.*,
+    (SELECT MAX(x) FROM UNNEST([r.fecha, r.ini_analisis, r.fin_pdf, r.ini_scr, r.fin_scr, r.ini_docs, r.fin_docs, r.esc_scr, r.esc_comp, r.esc_tdv, r.esc_partner]) x) AS ultima,
+    (SELECT MIN(x) FROM UNNEST([r.esc_scr, r.esc_comp, r.esc_tdv, r.esc_partner]) x) AS escalado,
+    ARRAY_TO_STRING([IF(r.esc_scr IS NOT NULL, 'Screening', NULL), IF(r.esc_comp IS NOT NULL, 'Compliance', NULL),
+                     IF(r.esc_tdv IS NOT NULL, 'TDV', NULL), IF(r.esc_partner IS NOT NULL, 'Partner', NULL),
+                     -- CR4: pj---escalado-compliance = Compliance · pj---escalado / -partner = Partner (pj---escalado-screening no es un escalado)
+                     IF(r.cr4 LIKE '%escalado-compliance%', 'Compliance', NULL),
+                     IF(r.cr4 LIKE '%escalado%' AND r.cr4 NOT LIKE '%escalado-compliance%' AND r.cr4 NOT LIKE '%escalado-screening%', 'Partner', NULL)], ', ') AS escalado_tipo,
+    -- fin de Care = Fin carga docs (si no viene, la hora más tarde de la fila)
+    COALESCE(r.fin_docs, (SELECT MAX(x) FROM UNNEST([r.fecha, r.ini_analisis, r.fin_pdf, r.ini_scr, r.fin_scr, r.ini_docs, r.esc_scr, r.esc_comp, r.esc_tdv, r.esc_partner]) x)) AS cierre,
+    CASE
+      -- pj_care_site está congelado (ya no se actualiza): un caso con resultado se toma cerrado aunque no tenga Fin Carga Docs
+      WHEN r.cr4 LIKE '%satisfactorio%' THEN 'A'                       -- CR4 pj---satisfactorio
+      WHEN r.cr4 LIKE '%fallido%' THEN 'F'                            -- CR4 pj---fallido / ---mandate / pj-fallido-dni
+      WHEN r.cr4 LIKE '%escalado%' AND r.cr4 NOT LIKE '%escalado-screening%' THEN 'O'   -- CR4 pj---escalado / -compliance / -partner: ON HOLD, sigue en Care
+      WHEN r.cr4 != '' THEN 'F'                                       -- cualquier otro CR4 (doc adulterado, escalado-screening, issue-hc, screening-ok): cerrado, no aprobado
+      WHEN STARTS_WITH(r.resultado, 'APROB') THEN 'A'                  -- APROBADO / APROBADO_CON_OBS = satisfactorio
+      WHEN IFNULL(r.resultado, '') != '' THEN 'F'                     -- RECHAZADO, Match positivo, Escalado a TDV / Compliance / Canal... = fallido
+      ELSE 'O'                                                        -- vacío = todavía abierto
+    END AS estado
+  FROM (
+    SELECT
+      x.* EXCEPT (fecha_md, fecha_dm),
+      CASE
+        WHEN x.fecha_md IS NULL THEN x.fecha_dm
+        WHEN x.fecha_dm IS NULL THEN x.fecha_md
+        WHEN x.ini_analisis IS NOT NULL THEN
+          IF(ABS(DATETIME_DIFF(x.fecha_md, x.ini_analisis, MINUTE)) <= ABS(DATETIME_DIFF(x.fecha_dm, x.ini_analisis, MINUTE)), x.fecha_md, x.fecha_dm)
+        WHEN x.fecha_md > CURRENT_DATETIME('America/Argentina/Buenos_Aires') THEN x.fecha_dm
+        ELSE x.fecha_md
+      END AS fecha
+    FROM care_site_raw x
+    WHERE x.cuit IS NOT NULL AND x.cuit != ''
+  ) r
+  WHERE (COALESCE(r.ini_analisis, r.fecha) >= DATETIME '2026-11-12 00:00:00' OR r.cr4 != '')   -- desde que arrancó el site (o con CR4 cargado)
+    AND r.cr4 NOT LIKE '%duplicad%'   -- pj-duplicado: el billing ya tiene otro caso (si no, el duplicado lo dejaba como abierto en inicio)
+),
+
+-- Por billing: todos los análisis en un texto (el tablero elige el que vale y cuenta cada cierre en su día)
+--   estado~fecha~cierre~ini_analisis~ini_screening~fin_screening~escalado~escalado_tipo~ticket~resultado~fin_pdf~escalado_screening~fin_carga_docs  (separados por |)
+care_site_billing AS (
+  SELECT
+    cb.billing_id,
+    COUNT(*) AS care_site_analisis,
+    STRING_AGG(CONCAT(
+      f.estado, '~',
+      IFNULL(FORMAT_DATETIME('%Y-%m-%d %H:%M:%S', f.fecha), ''), '~',
+      IFNULL(FORMAT_DATETIME('%Y-%m-%d %H:%M:%S', f.cierre), ''), '~',
+      IFNULL(FORMAT_DATETIME('%Y-%m-%d %H:%M:%S', f.ini_analisis), ''), '~',
+      IFNULL(FORMAT_DATETIME('%Y-%m-%d %H:%M:%S', f.ini_scr), ''), '~',
+      IFNULL(FORMAT_DATETIME('%Y-%m-%d %H:%M:%S', f.fin_scr), ''), '~',
+      IFNULL(FORMAT_DATETIME('%Y-%m-%d %H:%M:%S', f.escalado), ''), '~',
+      IFNULL(f.escalado_tipo, ''), '~',
+      IFNULL(f.ticket, ''), '~',
+      IFNULL(f.resultado, ''), '~',
+      IFNULL(FORMAT_DATETIME('%Y-%m-%d %H:%M:%S', f.fin_pdf), ''), '~',
+      IFNULL(FORMAT_DATETIME('%Y-%m-%d %H:%M:%S', f.esc_scr), ''), '~',
+      IFNULL(FORMAT_DATETIME('%Y-%m-%d %H:%M:%S', f.fin_docs), ''), '~',
+      IFNULL(FORMAT_DATETIME('%Y-%m-%d %H:%M:%S', f.ini_docs), '')), '|' ORDER BY f.cierre) AS care_hist,
+    MIN(f.ini_analisis) AS care_primer_inicio_analisis,
+    ARRAY_AGG(f.resultado IGNORE NULLS ORDER BY f.cierre DESC LIMIT 1)[SAFE_OFFSET(0)] AS care_ultimo_resultado,
+    MAX(f.cierre) AS care_ultimo_cierre
+  FROM care_site_filas f
+  INNER JOIN cuit_billing cb ON cb.cuit = f.cuit
+  GROUP BY 1
+)
+
+SELECT * FROM comms
+LIMIT 1000

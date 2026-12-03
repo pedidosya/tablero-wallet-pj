@@ -1,6 +1,34 @@
--- bq_tablero · una fila por billing. ARCHIVO GENERADO por build.py: no editar acá, editar los bloques.
+-- bq_tablero · una fila por billing. ARCHIVO GENERADO por build.py: no editar acá, editar partes/.
+-- ======== PARTE 1 · LA LISTA DE BILLINGS (quién entra al tablero)  (partes/1_lista_de_billings.sql)
+-- DETALLE · BASE: UNIVERSO WAVES (quién entra al tablero)
+--
+-- QUÉ RESUELVE
+--   Arma la lista de billings del tablero: una fila por billing_id, con su wave y si hoy está activo o inactivo.
+--   Es el "de quién hablamos" de toda la query: todo lo demás se pega a esta lista.
+--
+-- DE DÓNDE LEE
+--   - peya-datamarts-pro.dm_digital_accounts.dim_accounts          → foto de HOY: qué billings están en una wave PJ (_PJ).
+--   - peya-datamarts-pro.dm_digital_accounts.dim_accounts_target_pj → historia de cargas del target: la BASE INICIAL de cada wave.
+--   - peya-data-origins-pro.cl_digital_account.digital_account      → flow de cada cuenta (para completar la wave).
+--
+-- CTEs QUE DEJA
+--   dim_ult, dim_pj        → último registro de dim_accounts por billing y solo los PJ.
+--   target_hoy             → activos hoy en una wave PJ que no es de salida.
+--   target_hist            → para cada wave, sus billings iniciales (carga del target + la wave de hoy).
+--   target_ultimo          → última carga de cada billing en el target.
+--   estado_target          → activo / inactivo por billing.
+--   target_inactivos       → estuvieron en el target (o tienen wave de salida) y hoy no están activos.
+--   base                   → la lista final (activos + inactivos). La usa la parte 3 y la parte 4d.
+--
+-- REGLAS CLAVE
+--   - Activo = hoy está en dim_accounts con una wave PJ que no es de salida.
+--   - Inactivo = estuvo en la base inicial de la wave y hoy no (así Wave X mantiene a los que se fueron).
+--   - Waves de salida: "Partners Inactivos" y "excluidos_sale".
+--
+-- COLUMNAS EN EL RESULTADO
+--   billing_id, wave_seguimiento, estado (activo / inactivo).
+-- --------------------------------------------------------------------------------------
 WITH
--- ##### BLOQUE 01 · BASE: UNIVERSO WAVES (quién entra al tablero)  (bloques/01_base_universo_waves.sql)
 -- =====================================================================================
 -- 1. BASE
 --    Fuente de verdad de HOY: dim_accounts, waves PJ (las que terminan en _PJ).
@@ -131,7 +159,34 @@ base AS (
   )
 ),
 
--- ##### BLOQUE 02 · MKT: BRAZE, APPCUES, WHATSAPP (pasos 01 y 02)  (bloques/02_mkt_braze_appcues_whatsapp.sql)
+-- ======== PARTE 2 · LAS FECHAS DE CADA PASO  (partes/2_fechas_de_cada_paso.sql)
+-- ######################################################################################
+-- 2a · 02 · MKT: BRAZE, APPCUES, WHATSAPP (pasos 01 y 02)
+--
+-- QUÉ RESUELVE
+--   Para cada billing: cuándo le llegó la primera comunicación de MKT (paso 01 · contactado) y cuándo la abrió (paso 02).
+--   También el mail de MKT del nuevo site (canvas 121126_PY_AR_PW_pj_newforms), que cuenta como contacto del site.
+--
+-- DE DÓNDE LEE
+--   - peya-data-origins-pro.cl_food.braze_currents_restaurant_new_email           → mails: envío, apertura, clic (Braze).
+--   - peya-data-origins-pro.cl_sales_revenue.appcues_flow_started                 → banner del Vendor Portal (Appcues).
+--   - peya-data-origins-pro.cl_vendor_portal.vp_users                             → a qué partner corresponde el usuario de Appcues.
+--   - peya-data-origins-pro.cl_food.twilio_messages                               → WhatsApp (Twilio).
+--   - peya-food-and-groceries.automated_tables_reports.data_cruda_reporting_medra → WhatsApp (bot Medra).
+--   - peya-bi-tools-pro.il_core.dim_partner                                       → partner → billing.
+--
+-- CTEs QUE DEJA
+--   partner_info, vp, base_partners → cruce partner / usuario / billing.
+--   templates_email, templates_wab, templates_medra, templates_appcues → qué campañas son de Wallet PJ.
+--   touchpoints  → todos los toques de MKT, uno por fila (canal, fecha, si abrió).
+--   detalle      → resumen por partner.
+--   comms        → por billing: primer envío y primera apertura (pasos 01 y 02).
+--   site_mkt     → por billing: mail del nuevo site, envío y apertura.
+--
+-- REGLAS CLAVE
+--   - Cuenta cualquier evento de las campañas PJ, menos rebotes y bajas.
+--   - El mail del site cuenta como 01 (contactado) y, si lo abrió, como 02.
+-- ######################################################################################
 -- =====================================================================================
 -- 2. COMUNICACIONES DE MARKETING
 -- =====================================================================================
@@ -350,7 +405,35 @@ site_mkt AS (
   GROUP BY 1
 ),
 
--- ##### BLOQUE 03 · HITOS: FORMULARIO VIEJO, CARETRACK, CUENTA Y MAGIC LINK  (bloques/03_hitos_formulario_caretrack_cuenta_ml.sql)
+-- ######################################################################################
+-- 2b · 03 · HITOS: FORMULARIO VIEJO, CARETRACK, CUENTA Y MAGIC LINK
+--
+-- QUÉ RESUELVE
+--   Trae las fechas de los hitos que no son del site:
+--   formulario viejo (04 / 05 / 06), CareTrack (respaldo de Care), estado de la cuenta hoy, magic link de onboarding,
+--   KYC y onboarding completed (onboarding_live).
+--
+-- DE DÓNDE LEE
+--   - peya-datamarts-pro.dm_digital_accounts.tracker_pj_tablero        → formulario viejo: error de datos (04), para revisión (05), derivado a Care (06).
+--   - peya-datamarts-pro.dm_digital_accounts.tracker_pj_customer_care  → carga documental del proceso tradicional de Care.
+--   - peya-data-origins-pro.raw_digital_account.stream_rr_digital_account (+ _journal_activity) → estado de la cuenta AL MOMENTO y envío del ML.
+--   - peya-datamarts-pro.dm_digital_accounts.accounts_daily_detail     → foto diaria: invitaciones al site y CareTrack.
+--   - peya-datamarts-pro.dm_digital_accounts.dim_accounts              → respaldo del estado si no hay stream.
+--   - peya-datamarts-pro.dm_digital_accounts.onboarding_live           → ML, KYC started / completed, onboarding completed, wallet.
+--
+-- CTEs QUE DEJA
+--   tracker_pj, tracker_pc   → formulario viejo.
+--   estado_cuenta_stream, estado_cuenta_hoy → estado de la cuenta hoy (INCOMPLETE, PENDING, IN_PROCESS, OK).
+--   ml_stream                → fecha del ML de onboarding según el stream (si onboarding_live todavía no lo tiene).
+--   ml_invitacion            → ML de invitación al site (se manda con la cuenta INCOMPLETE): se descarta.
+--   onboarding               → hitos 14 a 18 (ML, KYC, onboarding completed, wallet creada).
+--   caretrack                → hitos de Care de accounts_daily_detail (respaldo de Hero Care).
+--   compliance_estado        → casos que el screening escaló a Compliance.
+--
+-- REGLAS CLAVE
+--   - Desde el 16/11/2026 hay 2 magic links: invitación al site y onboarding. Solo cuenta el de onboarding.
+--   - Si la cuenta hoy está IN_PROCESS / OK en el stream, ya tiene ML aunque onboarding_live no lo muestre.
+-- ######################################################################################
 -- =====================================================================================
 -- 3. HITOS DEL FUNNEL (CARETRACK + TRACKER + ONBOARDING)
 -- =====================================================================================
@@ -552,7 +635,30 @@ compliance_estado AS (
   FROM caretrack
 ),
 
--- ##### BLOQUE 04 · SITE WEB: SESIONES, SOLICITUDES, EVENTOS (pasos 03, 05 y 06)  (bloques/04_site_sesiones_solicitudes_eventos.sql)
+-- ######################################################################################
+-- 2c · 04 · SITE WEB: SESIONES, SOLICITUDES, EVENTOS (pasos 03, 05 y 06)
+--
+-- QUÉ RESUELVE
+--   Lleva el formulario web nuevo (el site) a una fila por billing: si lo empezó, en qué paso quedó y si lo envió a Care.
+--
+-- DE DÓNDE LEE
+--   - peya-data-origins-pro.cl_digital_account.pj_sesiones → sesiones (sale de raw_digital_account.pj_sesiones_raw, planilla).
+--   - peya-data-origins-pro.cl_digital_account.pj_tablero  → solicitudes enviadas (sale de pj_tablero_raw).
+--   - peya-data-origins-pro.cl_digital_account.pj_events   → eventos del front (sale de pj_events_raw).
+--   - peya-data-origins-pro.cl_billing_2.account, peya-bi-tools-pro.il_core.dim_partner → CUIT → billing.
+--
+-- CTEs QUE DEJA
+--   site_sesiones_src, site_tablero_src → última versión de cada sesión / solicitud (las tablas se recargan).
+--   cuit_billing          → CUIT → billing (un CUIT con varios billings se asigna a todos).
+--   site_eventos_sesion   → eventos resumidos por sesión.
+--   site_por_billing      → estado del site por billing (la sesión más reciente manda).
+--   site_tablero_billing  → solicitudes por billing.
+--
+-- REGLAS CLAVE
+--   - Site iniciado y no enviado → 03. Solicitud enviada → 05. Enviada a Care → 06.
+--   - El site no deja avanzar con errores: el 04 (con errores) es solo del formulario viejo.
+--   - Sesiones que no pasaron el paso 1 no tienen CUIT: no se pueden asignar a un billing.
+-- ######################################################################################
 -- =====================================================================================
 -- 3b. SITE WEB PJ (BigQuery: pj_sesiones, pj_events, pj_tablero)
 --     Convive con el formulario viejo:
@@ -670,7 +776,28 @@ site_tablero_billing AS (
   GROUP BY 1
 ),
 
--- ##### BLOQUE 05 · CARE SITE (pj_care_site, planilla de Care del site)  (bloques/05_care_site.sql)
+-- ######################################################################################
+-- 2d · 05 · CARE SITE (pj_care_site, planilla de Care del site)
+--
+-- QUÉ RESUELVE
+--   Todos los análisis de Care del site de cada billing, en un solo texto (care_hist). El Code.gs elige cuál vale.
+--   Hoy la planilla está CONGELADA: el seguimiento vivo de Care sale de Hero Care (parte 5d), que manda sobre esto.
+--
+-- DE DÓNDE LEE
+--   - peya-data-origins-pro.raw_digital_account.pj_care_site → una fila por análisis (planilla cargada a BigQuery).
+--
+-- CTEs QUE DEJA
+--   care_site_raw     → la tabla leída como JSON (así no importa si las columnas cambian de mayúscula / minúscula).
+--   care_site_filas   → una fila por análisis con sus fechas y estado.
+--   care_site_billing → por billing: care_hist = análisis separados por '|', campos separados por '~':
+--                       estado~fecha~cierre~ini_analisis~ini_screening~fin_screening~escalado~escalado_tipo~ticket~resultado~fin_pdf~escalado_screening~fin_carga_docs
+--
+-- REGLAS CLAVE
+--   - Duplicados (CR4 '%duplicad%') se ignoran.
+--   - Estado por CR4: satisfactorio = aprobado; fallido / doc adulterado / otro CR4 = fallido; escalado (no screening) = abierto escalado.
+--   - Fechas en 'dd/mm/aaaa, hh:mm:ss' (hora local). Fecha_y_Hora a veces viene m/d y a veces d/m:
+--     se usa la lectura más cercana al inicio del análisis.
+-- ######################################################################################
 -- =====================================================================================
 -- 3c. ANÁLISIS DE CARE DEL SITE (raw_digital_account.pj_care_site), desde el 13/11/2026 (arranque del site)
 --     Una fila por análisis. Inicio_An__lisis = Care empieza a analizar. Resultado_Global = APROBADO / RECHAZADO / escalado.
@@ -770,7 +897,32 @@ care_site_billing AS (
   GROUP BY 1
 ),
 
--- ##### BLOQUE 06 · PASO ACTUAL (el corazón del funnel)  (bloques/06_paso_actual.sql)
+-- ======== PARTE 3 · EL PASO ACTUAL  (partes/3_paso_actual.sql)
+-- DETALLE · PASO ACTUAL (el corazón del funnel)
+--
+-- QUÉ RESUELVE
+--   Junta las fechas de los partes 1 a 2d y decide, para cada billing, en qué paso está (00 a 18) y desde cuándo.
+--
+-- DE DÓNDE LEE
+--   Solo CTEs anteriores: base, comms, site_mkt, tracker_pj, tracker_pc, site_por_billing, site_tablero_billing,
+--   caretrack, compliance_estado, onboarding, estado_cuenta_hoy, ml_stream.
+--
+-- CTEs QUE DEJA
+--   pasos        → una columna de fecha por paso (01 contactado ... 18 wallet creada) + datos de Care y canal.
+--   funnel_flags → marcas auxiliares (caso cerrado fallido sin inicio de análisis, etc.).
+--   funnel_base  → paso máximo alcanzado y paso para el estado actual.
+--   funnel       → paso final (columna paso) y su fecha. La usa la parte 4d.
+--
+-- REGLAS CLAVE
+--   - Entre 04 y 05 manda el ÚLTIMO movimiento: si lo último fue el error, queda en 04 (empate → 05).
+--   - Si pasó al site DESPUÉS del formulario viejo y todavía no tiene caso en Care, manda el site:
+--     En curso / Abandonada = 03, Enviada a Care = 06.
+--   - Desde 07 (Care) en adelante, el paso más avanzado.
+--   - Cerrado fallido SIN inicio de análisis = nunca pasó por Care: queda en el paso anterior.
+--
+-- OJO
+--   La página puede mostrar los pasos renumerados; el Code.gs además reemplaza los pasos de Care con Hero Care (parte 5d).
+-- --------------------------------------------------------------------------------------
 pasos AS (
   SELECT
     b.billing_id,
@@ -942,7 +1094,28 @@ funnel AS (
   FROM funnel_base fb
 ),
 
--- ##### BLOQUE 07 · DATOS DEL PARTNER (comerciales)  (bloques/07_datos_del_partner.sql)
+-- ======== PARTE 4 · LA FILA POR BILLING  (partes/4_fila_por_billing.sql)
+-- ######################################################################################
+-- 4a · 07 · DATOS DEL PARTNER (comerciales)
+--
+-- QUÉ RESUELVE
+--   Razón social, CUIT, provincia, zona, equipo comercial, GMV / órdenes, contacto y teléfono de cada billing.
+--
+-- DE DÓNDE LEE
+--   - peya-bi-tools-pro.il_core.fact_orders                          → órdenes del mes cerrado (segmento HO / LO / Z).
+--   - peya-bi-tools-pro.il_core.dim_partner                          → locales, CUIT, razón social, GRID de Salesforce.
+--   - peya-argentina.automated_tables_reports.partners_peya_arg      → zona y equipo comercial (tipo_account).
+--   - peya-data-origins-pro.cl_salesforce.account                    → razón social, ciudad, email y teléfono de SF.
+--   - peya-bi-tools-pro.il_core.dim_city                             → provincia.
+--   - peya-datamarts-pro.dm_fintech.fintech_priority_contacts        → teléfono principal verificado.
+--
+-- CTEs QUE DEJA
+--   ordenes_lm         → órdenes del mes pasado por local.
+--   partners_base      → una fila por (billing, partner) con sus datos y ajustes comerciales.
+--   contratos          → una fila por billing (lo usa la parte 4d como tabla principal de datos).
+--   zonas_contrato     → zonas del billing, primero la de mayor GMV.
+--   contacts_by_billing → teléfono verificado.
+-- ######################################################################################
 -- =====================================================================================
 -- 4. DATOS COMERCIALES Y ENTIDADES
 -- =====================================================================================
@@ -1068,7 +1241,20 @@ contacts_by_billing AS (
   GROUP BY 1
 ),
 
--- ##### BLOQUE 08 · INFO ADICIONAL (wallet en dim_accounts, emails)  (bloques/08_info_adicional.sql)
+-- ######################################################################################
+-- 4b · 08 · INFO ADICIONAL (wallet en dim_accounts, emails)
+--
+-- QUÉ RESUELVE
+--   Datos de apoyo para la Lista de seguimiento: estado en dim_accounts (enforcement, CVU) y emails de facturación,
+--   marcando los emails que se repiten en más de un billing.
+--
+-- DE DÓNDE LEE
+--   - peya-datamarts-pro.dm_digital_accounts.dim_accounts → enforcement, CVU.
+--   - peya-data-origins-pro.cl_billing_2.account          → email del contrato.
+--
+-- CTEs QUE DEJA
+--   wallet_dim, billing_account, duplicated_emails.
+-- ######################################################################################
 -- =====================================================================================
 -- 6. INFO ADICIONAL (traída de la query de seguimiento PJ)
 -- =====================================================================================
@@ -1107,7 +1293,21 @@ duplicated_emails AS (
   HAVING COUNT(DISTINCT billing_info_id) > 1
 ),
 
--- ##### BLOQUE 09 · MENÚ COMPARTIDO Y AM ASIGNADO  (bloques/09_menu_y_am_asignado.sql)
+-- ######################################################################################
+-- 4c · 09 · MENÚ COMPARTIDO Y AM ASIGNADO
+--
+-- QUÉ RESUELVE
+--   - Si el billing tiene locales con menú compartido (target, BackOffice o Salesforce).
+--   - Qué AM tiene asignado cada billing (Wave X).
+--
+-- DE DÓNDE LEE
+--   - peya-datamarts-pro.dm_digital_accounts.dim_accounts_target_pj       → flag de menú del target.
+--   - peya-bi-tools-pro.il_core.dim_partner, peya-data-origins-pro.cl_salesforce.account → menú en BO / SF.
+--   - peya-datamarts-pro.dm_digital_accounts.tracker_pj_AM_competencia    → AM asignado (sheet de AMs cargado a BigQuery).
+--
+-- CTEs QUE DEJA
+--   menu_target, menus_compartidos_ar, menu_billing, am_competencia (última carga con AM por billing).
+-- ######################################################################################
 -- =====================================================================================
 -- 7. MENÚ COMPARTIDO (target, BackOffice y Salesforce)
 -- =====================================================================================
@@ -1169,7 +1369,26 @@ am_competencia AS (
   QUALIFY ROW_NUMBER() OVER (PARTITION BY CAST(billing_id AS STRING) ORDER BY _ingestedAt DESC) = 1
 ),
 
--- ##### BLOQUE 10 · TABLA POR BILLING (la fila base de bq_tablero)  (bloques/10_tabla_por_billing.sql)
+-- ######################################################################################
+-- 4d · 10 · TABLA POR BILLING (la fila base de bq_tablero)
+--
+-- QUÉ RESUELVE
+--   Une todo lo anterior en UNA FILA POR BILLING: paso, fechas de cada paso, datos comerciales, site, Care, AM.
+--   Es lo que antes era "la query mínima" del tablero.
+--
+-- DE DÓNDE LEE
+--   CTEs de los partes 1 a 4c (base, contratos, funnel, caretrack, site_*, care_site_billing, site_mkt, am_competencia...)
+--   y peya-bi-tools-pro.il_core.dim_billing_info (email de facturación si falta en SF).
+--
+-- CTEs QUE DEJA
+--   tablero  → una fila por billing. Si un billing aparece en varias waves, se queda con su ÚLTIMA wave real
+--              (las waves de salida van al final).
+--   tab_cuit → billing → CUIT limpio (solo números). Lo usan los partes 5a a 5d para cruzar por CUIT.
+--
+-- REGLAS CLAVE
+--   - estado (activo / inactivo) sale de estado_target (parte 1).
+--   - La columna "estado" del paso se escribe como '06 - Enviado a Care', etc.
+-- ######################################################################################
 -- ===== tabla del tablero (una fila por billing) =====
 tablero AS (
 SELECT
@@ -1340,7 +1559,28 @@ QUALIFY ROW_NUMBER() OVER (
 ),
 tab_cuit AS (SELECT billing_id, REGEXP_REPLACE(CAST(rut AS STRING), r'[^0-9]', '') AS cuit FROM tablero WHERE rut IS NOT NULL),
 
--- ##### BLOQUE 11 · COLUMNAS CON PREFIJO: CUENTA, WALLET, RL, MKT DEL SITE, WAVE, KYC  (bloques/11_cuenta_wallet_rl_mkt_kyc.sql)
+-- ======== PARTE 5 · LOS DATOS DE CONTEXTO Y EL RESULTADO FINAL  (partes/5_datos_de_contexto.sql)
+-- ######################################################################################
+-- 5a · 11 · COLUMNAS CON PREFIJO: CUENTA, WALLET, RL, MKT DEL SITE, WAVE, KYC
+--
+-- QUÉ RESUELVE
+--   Lo que antes el Code.gs consultaba aparte, llevado a una fila por billing. Cada CTE termina como un grupo
+--   de columnas con prefijo en el SELECT final (parte 5e). El Code.gs separa las columnas por ese prefijo.
+--
+-- CTEs QUE DEJA (y su prefijo)
+--   l_estado_cuenta → ec_*  : estado de la cuenta hoy y fecha del ML      (stream_rr_digital_account + journal)
+--   l_wallets_da    → wda_* : wallet creada y su fecha                    (onboarding_live, account_status = 'OK')
+--   l_diag          → dg_*  : diagnóstico del Representante Legal: qué falta de los 8 campos obligatorios, DNI y CUIT
+--                             (cl_billing_2.account + legal_member, sobre los billings del target y de dim_accounts)
+--   l_mail_site     → ms_*  : mail de MKT del site: envío, primera y última apertura, días
+--                             (Braze + Appcues + vp_users + dim_partner)
+--   l_dim_waves     → dw_*  : wave del billing en digital_account (solo las que cuentan: sin waves de salida;
+--                             bulk_setup solo persona jurídica = CUIT que empieza con 3)
+--   l_onb           → ok_*  : onboarding completed y último evento de KYC con su error (journal_activity)
+--
+-- OJO
+--   No renombrar estas columnas: el Code.gs las busca por nombre (ver TABLA_COLS en Code.gs).
+-- ######################################################################################
 -- ===== datos que antes se consultaban aparte, llevados a una fila por billing =====
 -- estado_cuenta (columnas ec_*)
 l_estado_cuenta AS (
@@ -1640,7 +1880,24 @@ l_onb AS (
   QUALIFY ROW_NUMBER() OVER (PARTITION BY x.billing_id ORDER BY x.onb_completed_at DESC) = 1
 ),
 
--- ##### BLOQUE 12 · CASOS PENDING (WIBOND) Y CONTACTO DE CARE  (bloques/12_pending_y_contacto_care.sql)
+-- ######################################################################################
+-- 5b · 12 · CASOS PENDING (WIBOND) Y CONTACTO DE CARE
+--
+-- QUÉ RESUELVE
+--   - Para las cuentas en PENDING: qué error devolvió Wibond y cuándo se envió.
+--   - Si Care le mandó al partner el mail para reintentar el onboarding.
+--
+-- DE DÓNDE LEE (planillas manuales cargadas a BigQuery)
+--   - peya-data-origins-pro.raw_digital_account.status_pending       → solapa Casos a revisar (Ingeniería, 9:30).
+--   - peya-data-origins-pro.raw_digital_account.contact_care_pending → planilla de Care.
+--
+-- CTEs QUE DEJA (y su prefijo)
+--   l_casos         → cp_* : contrato, CUIT, fecha de carga, envío a Wibond, categoría, error (la carga del día).
+--   l_contacto_care → cc_* : CUIT, contrato, si se envió el mail, fecha, ticket, motivo.
+--
+-- REGLAS CLAVE
+--   Se cruzan por CUIT con tab_cuit (parte 4d).
+-- ######################################################################################
 -- casos (columnas cp_*)
 l_casos AS (
   SELECT * FROM (
@@ -1675,7 +1932,24 @@ l_contacto_care AS (
   QUALIFY ROW_NUMBER() OVER (PARTITION BY x.billing_id ORDER BY IF(REGEXP_CONTAINS(LOWER(IFNULL(x.enviado, '')), r'^(true|si|sí|1)$'), 0, 1), o) = 1
 ),
 
--- ##### BLOQUE 13 · AMs: CONTACTO Y EQUIPO  (bloques/13_ams_contacto_y_equipo.sql)
+-- ######################################################################################
+-- 5c · 13 · AMs: CONTACTO Y EQUIPO
+--
+-- QUÉ RESUELVE
+--   El estado de contacto de Sales / AMs de cada billing según sus partners, el equipo del billing y el detalle por partner.
+--
+-- DE DÓNDE LEE (planilla manual cargada a BigQuery)
+--   - peya-data-origins-pro.raw_digital_account.sales_contacts → sheet de AMs, solapa Base_waveX
+--     (en el sheet de carga: solapa contact, rango A:BI).
+--
+-- CTEs QUE DEJA
+--   l_sales        → sp_partners: JSON con un elemento por partner (partner, AM, equipo, provincia, status, comentarios).
+--   l_sales_estado → sp_estado (el mejor estado entre sus partners: CONFIRMADO > CONTACTADO > NO INTERESADO > PENDING),
+--                    sp_cant_partners y sp_equipo (el equipo más repetido entre sus partners).
+--
+-- OJO
+--   sp_partners es JSON en una celda del sheet: máximo 50.000 caracteres por celda.
+-- ######################################################################################
 -- sales (columna sp_partners: JSON, un elemento por fila)
 l_sales AS (
   SELECT CAST(x.billing_id AS STRING) AS billing_id, TO_JSON_STRING(ARRAY_AGG(x)) AS j
@@ -1717,7 +1991,36 @@ l_sales_estado AS (
   GROUP BY 1
 ),
 
--- ##### BLOQUE 14 · HERO CARE (fuente principal de Care hoy)  (bloques/14_hero_care.sql)
+-- ######################################################################################
+-- 5d · 14 · HERO CARE (fuente principal de Care hoy)
+--
+-- QUÉ RESUELVE
+--   Los casos de Care de cada billing, con los hitos de cada instancia, el CR4 y el last_status. Va como JSON en hc_casos.
+--   Es la misma lógica que la query de Care (Hero), resumida.
+--
+-- DE DÓNDE LEE
+--   - peya-delivery-and-support.automated_tables_reports.HrC_cases_interactions → interacciones del caso (cola, inicio, duración).
+--   - peya-delivery-and-support.automated_tables_reports.ops_contacts           → el caso: last_status, CR4, partner.
+--   - peya-delivery-and-support.automated_tables_reports.wallet_existing_pj     → Resultado_Global y motivos de rechazo.
+--   - peya-datamarts-pro.dm_digital_accounts.accounts_daily_detail + peya-bi-tools-pro.il_core.dim_partner → partner → billing / CUIT.
+--
+-- INSTANCIAS (por cola)
+--   Análisis / PDF   : VS-email-spa-AR-wallet-pj                       → ini_analisis, fin_pdf
+--   Screening        : VS-case-inbox-spa-AR-screening-pj               → ini_scr, fin_scr
+--   Carga de docs    : VS-case-inbox-spa-ALL-wallet-pj-carga-documentos,
+--                      VS-internal-spa-AR-wallet-pj-carga-documentos   → ini_docs, fin_docs
+--   Inicio = primera interacción en la cola. Fin = fin de la última interacción en la cola.
+--
+-- REGLAS CLAVE
+--   - Caso en gestión (last_status distinto de CLOSED / RESOLVED): la instancia en la que está ahora
+--     (la cola de su última interacción, por orden_secuencia) NO tiene fecha de fin.
+--   - Se cruza dos veces y se une: por CUIT (tab_cuit) y por billing_id (tablero).
+--   - Se excluyen la cola proactiva y los CR4 de test. Casos desde el 18/11/2026.
+--   - El Code.gs decide el estado con CR4 + last_status (ver docs/reglas.md).
+--
+-- CTEs QUE DEJA
+--   l_hero → hc_casos (JSON, un elemento por caso).
+-- ######################################################################################
 -- hero (columna hc_casos: JSON, un elemento por fila; por billing o por CUIT)
 l_hero AS (
   SELECT billing_id, TO_JSON_STRING(ARRAY_AGG(h)) AS j FROM (
@@ -1853,7 +2156,16 @@ l_hero AS (
   ) GROUP BY 1
 )
 
--- ##### BLOQUE 15 · SELECT FINAL  (bloques/15_select_final.sql)
+-- ######################################################################################
+-- 5e · 15 · SELECT FINAL
+--
+-- QUÉ RESUELVE
+--   Devuelve bq_tablero: todas las columnas de tablero (parte 4d) + las columnas con prefijo de los partes 5a a 5d,
+--   unidas por billing_id con LEFT JOIN (si un billing no tiene datos en un bloque, esas columnas quedan vacías).
+--
+-- ORDEN DE LAS COLUMNAS
+--   t.* · sp_estado, sp_cant_partners, sp_equipo, sp_partners · hc_casos · ec_* · wda_* · dg_* · ms_* · dw_* · ok_* · cp_* · cc_*
+-- ######################################################################################
 SELECT
   t.*,
   l_sales_estado.estado AS sp_estado,

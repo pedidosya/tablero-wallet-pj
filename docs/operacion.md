@@ -19,13 +19,13 @@ desde las 10; Care carga entre las 11 y las 12 (día vencido); Casos a revisar a
 
 | Qué cambia | Dónde | Pasos |
 | --- | --- | --- |
-| Un dato o cómo se calcula | `queries/` | 1. Editar el bloque en `queries/bq_tablero/bloques/` (o `bq_site.sql` / `bq_totales.sql`). 2. `python3 queries/bq_tablero/build.py`. 3. Probar en BigQuery. 4. En el sheet fuente: clic en la tabla → Editar la conexión → pegar `bq_tablero.sql`. 5. Correr `actualizarBillings` o esperar la próxima hora |
+| Un dato o cómo se calcula | `queries/` | 1. Editar la parte en `queries/bq_tablero/partes/` (o `bq_site.sql` / `bq_totales.sql`). 2. `python3 queries/bq_tablero/build.py`. 3. Probar en BigQuery (`probar/parte_N.sql` para ver una parte, `bq_tablero.sql` completa). 4. En el sheet fuente: clic en la tabla → Editar la conexión → pegar `bq_tablero.sql`. 5. Correr `actualizarBillings` o esperar la próxima hora |
 | Una regla (paso, alerta, umbral) | `apps-script/Code.gs` | Pegar en el editor, subir `VERSION_CODIGO` si cambia la respuesta, correr `actualizarBillings` |
 | Algo visual | `apps-script/Index.html` | Pegar y publicar una nueva versión |
 | Una planilla manual | La planilla y su solapa en el sheet de carga | Sin cambiar encabezados ni tipos |
 
 **Ejemplo:** Care pidió que un caso en gestión no tenga fecha de fin en la instancia en la que está.
-Fue solo un cambio en el bloque 14 (Hero Care) de bq_tablero; el Code.gs no se tocó.
+Fue solo un cambio en el parte 5d (Hero Care) de bq_tablero; el Code.gs no se tocó.
 
 > Lo que está en el repo tiene que ser igual a lo que está en el sheet y en Apps Script. Cambiar primero acá
 > (con un commit que diga qué y por qué) y después pegarlo.

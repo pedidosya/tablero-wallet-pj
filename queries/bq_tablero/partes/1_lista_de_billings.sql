@@ -1,4 +1,16 @@
--- BLOQUE 01 · BASE: UNIVERSO WAVES (quién entra al tablero)
+-- PARTE 1 · LA LISTA DE BILLINGS (quién entra al tablero)
+--
+-- Esta parte define quiénes entran al tablero. Junta:
+--   - los billings que hoy están en una wave PJ (dim_accounts), y
+--   - los que formaron la base inicial de cada wave (dim_accounts_target_pj), aunque hoy ya no estén.
+-- A cada billing lo marca como activo o inactivo.
+--
+-- El resultado es el CTE `base`: una fila por billing con su wave y su estado. Todo lo que sigue se pega a esta lista.
+-- Para ver el resultado: correr probar/parte_1.sql.
+-- ======================================================================================
+-- >>> SQL
+
+-- DETALLE · BASE: UNIVERSO WAVES (quién entra al tablero)
 --
 -- QUÉ RESUELVE
 --   Arma la lista de billings del tablero: una fila por billing_id, con su wave y si hoy está activo o inactivo.
@@ -16,7 +28,7 @@
 --   target_ultimo          → última carga de cada billing en el target.
 --   estado_target          → activo / inactivo por billing.
 --   target_inactivos       → estuvieron en el target (o tienen wave de salida) y hoy no están activos.
---   base                   → la lista final (activos + inactivos). La usa el bloque 06 y el bloque 10.
+--   base                   → la lista final (activos + inactivos). La usa la parte 3 y la parte 4d.
 --
 -- REGLAS CLAVE
 --   - Activo = hoy está en dim_accounts con una wave PJ que no es de salida.
@@ -26,7 +38,6 @@
 -- COLUMNAS EN EL RESULTADO
 --   billing_id, wave_seguimiento, estado (activo / inactivo).
 -- --------------------------------------------------------------------------------------
--- >>> SQL
 WITH
 -- =====================================================================================
 -- 1. BASE

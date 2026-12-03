@@ -2,8 +2,9 @@
 
 | Fecha | Qué cambió |
 | --- | --- |
-| 03/12 | Repo armado: README, docs, queries (bq_tablero partida en 15 bloques explicados + build.py) y apps-script |
-| 03/12 | Hero Care en bq_tablero (bloque 14): si el caso sigue en gestión, la instancia en la que está no tiene fecha de fin. Solo query |
+| 03/12 | bq_tablero en 5 partes explicadas (lista, fechas, paso actual, fila por billing, contexto) + queries de prueba por parte |
+| 03/12 | Repo armado: README, docs, queries y apps-script |
+| 03/12 | Hero Care en bq_tablero (parte 5d): si el caso sigue en gestión, la instancia en la que está no tiene fecha de fin. Solo query |
 | 03/12 | Code.gs liviano (2026-12-03v, de 4.464 a 2.054 líneas): solo lee las 3 tablas; si falta una, corta con error claro |
 | 03/12 | Care por CR4 + last_status: CLOSED / RESOLVED = cerrado (satisfactorio aprobado, el resto fallido); escalados solo en ON HOLD; escalado-screening no es escalado; duplicado usa el caso anterior |
 | 03/12 | Sale la alerta de cerrados en Care con error (quedan 3) |

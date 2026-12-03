@@ -43,11 +43,15 @@ docs/
 CHANGELOG.md               ← últimos cambios
 queries/
   bq_tablero/
-    README.md              ← cómo editar los bloques y volver a armar la query
-    bloques/01_...sql      ← la query del tablero partida en 15 bloques, cada uno explicado
-    ...
-    bloques/15_select_final.sql
-    build.py               ← junta los bloques en bq_tablero.sql
+    README.md              ← cómo editar las partes y volver a armar la query
+    partes/                ← la query del tablero en 5 partes, cada una explicada
+      1_lista_de_billings.sql
+      2_fechas_de_cada_paso.sql
+      3_paso_actual.sql
+      4_fila_por_billing.sql
+      5_datos_de_contexto.sql
+    probar/parte_1..4.sql  ← queries que se pueden correr para ver qué deja cada parte (GENERADAS)
+    build.py               ← junta las partes en bq_tablero.sql y genera probar/
     bq_tablero.sql         ← la query completa (GENERADA: es la que se pega en el sheet)
   bq_site.sql              ← query de la solapa bq_site
   bq_totales.sql           ← query de la solapa bq_totales
@@ -70,7 +74,7 @@ apps-script/
 
 | Qué cambia | Dónde se toca | Cómo se aplica |
 | --- | --- | --- |
-| Un dato o cómo se calcula | `queries/` (en bq_tablero, el bloque que corresponda + `python3 build.py`) | Pegar la query en la tabla del sheet fuente: clic en la tabla → Editar la conexión |
+| Un dato o cómo se calcula | `queries/` (en bq_tablero, la parte que corresponda + `python3 build.py`) | Pegar la query en la tabla del sheet fuente: clic en la tabla → Editar la conexión |
 | Una regla (paso, alerta, umbral) | `apps-script/Code.gs` | Pegar en el editor de Apps Script y correr `actualizarBillings` |
 | Algo visual | `apps-script/Index.html` | Pegar y publicar una nueva versión |
 | Una planilla manual | La planilla y su solapa en el sheet de carga | Sin cambiar encabezados ni tipos de dato |

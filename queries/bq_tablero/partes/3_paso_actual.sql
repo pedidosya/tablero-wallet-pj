@@ -1,7 +1,18 @@
--- BLOQUE 06 · PASO ACTUAL (el corazón del funnel)
+-- PARTE 3 · EL PASO ACTUAL
+--
+-- Con todas las fechas de la parte 2, esta parte decide en qué paso está cada billing y desde cuándo.
+-- En general toma el paso más avanzado con fecha, con reglas para casos especiales:
+--   - entre 04 (form con errores) y 05 (completado OK) manda el último movimiento;
+--   - si el partner pasó al site después del formulario viejo y no tiene caso en Care, manda el site;
+--   - un caso cerrado fallido sin inicio de análisis nunca pasó por Care: queda en el paso anterior.
+-- El resultado es el CTE `funnel`: paso y fecha por billing. Para verlo: probar/parte_3.sql.
+-- ======================================================================================
+-- >>> SQL
+
+-- DETALLE · PASO ACTUAL (el corazón del funnel)
 --
 -- QUÉ RESUELVE
---   Junta las fechas de los bloques 01 a 05 y decide, para cada billing, en qué paso está (00 a 18) y desde cuándo.
+--   Junta las fechas de los partes 1 a 2d y decide, para cada billing, en qué paso está (00 a 18) y desde cuándo.
 --
 -- DE DÓNDE LEE
 --   Solo CTEs anteriores: base, comms, site_mkt, tracker_pj, tracker_pc, site_por_billing, site_tablero_billing,
@@ -11,7 +22,7 @@
 --   pasos        → una columna de fecha por paso (01 contactado ... 18 wallet creada) + datos de Care y canal.
 --   funnel_flags → marcas auxiliares (caso cerrado fallido sin inicio de análisis, etc.).
 --   funnel_base  → paso máximo alcanzado y paso para el estado actual.
---   funnel       → paso final (columna paso) y su fecha. La usa el bloque 10.
+--   funnel       → paso final (columna paso) y su fecha. La usa la parte 4d.
 --
 -- REGLAS CLAVE
 --   - Entre 04 y 05 manda el ÚLTIMO movimiento: si lo último fue el error, queda en 04 (empate → 05).
@@ -21,9 +32,8 @@
 --   - Cerrado fallido SIN inicio de análisis = nunca pasó por Care: queda en el paso anterior.
 --
 -- OJO
---   La página puede mostrar los pasos renumerados; el Code.gs además reemplaza los pasos de Care con Hero Care (bloque 14).
+--   La página puede mostrar los pasos renumerados; el Code.gs además reemplaza los pasos de Care con Hero Care (parte 5d).
 -- --------------------------------------------------------------------------------------
--- >>> SQL
 pasos AS (
   SELECT
     b.billing_id,

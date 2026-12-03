@@ -11,7 +11,7 @@ Números internos del Code.gs (la página puede mostrarlos renumerados, el orden
 | Care track | 07 Inicio análisis · 08 Fin PDF · 09 Inicio screening · 10 Fin screening · 11 Inicio carga docs · 12 Fin de Care (aprobado o fallido) | Hero Care (manda) y pj_care_site |
 | En funnel | 14 Magic link enviado · 15 KYC started · 16 KYC completed · 17 Onboarding completed · 18 Wallet creada | Stream de la cuenta, onboarding_live |
 
-**Paso actual** (query, bloque 06):
+**Paso actual** (query, parte 3):
 - Entre 04 y 05 manda el último movimiento (empate → 05).
 - Si pasó al site después del formulario viejo y no tiene caso en Care, manda el site (03 o 06).
 - Desde 07 en adelante, el paso más avanzado.
@@ -35,7 +35,7 @@ Fin_Screening, Inicio_Carga_Docs, Fin_Carga_Docs.
 
 - Los escalados solo existen mientras el caso está ON HOLD.
 - **Caso en gestión:** la instancia en la que está ahora (cola de su última interacción) no tiene fecha de fin.
-  Un caso que hoy está en screening queda en 09, no en 10. Esta regla está en la query (bloque 14).
+  Un caso que hoy está en screening queda en 09, no en 10. Esta regla está en la query (parte 5d).
 - **Botón de abiertos en Care** (Estado del contrato): billings en Care sin Fin de Care, filtrables por abiertos,
   Compliance y Partner / TDV, con una nota que concilia contra el total de ON HOLD de Hero.
 
