@@ -21,7 +21,7 @@ Números internos del Code.gs (la página puede mostrarlos renumerados, el orden
 
 **Elegibilidad:** un billing con al menos un local en ON_LINE o RETENTION (`dim_partner.partner_status`) es **Elegible**;
 sin ninguno, **No elegible**. La query trae la columna `no_elegible` (parte 4) y la Lista de seguimiento la muestra en la
-columna Elegibilidad (también en el Excel). Es solo informativa: los no elegibles siguen contando en el tablero.
+columna Elegibilidad (también en el Excel) y se puede filtrar con los botones Elegibles / No elegibles. Es solo informativa: los no elegibles siguen contando en el tablero.
 
 ## Care: cómo se lee Hero Care
 

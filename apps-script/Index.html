@@ -34,7 +34,7 @@ window.dash = (() => {
   // Si entró al site, la vio: al site se llega por el link del mail
   window.mktNivel = (r) => (Number(r.site_mkt_abr) === 1 || /site/i.test(String(r.canal_web || '')) || r.fp_inicio_site || r.site_estado ? 2
     : (r.fp_mkt_site || r.site_mkt_fecha_envio || Number(r.site_mkt_env) === 1) ? 1 : 0);
-  const DEFAULTS = { scope: 'g:interesan', etapa: null, seg: null, bloque: null, mr: null, vista: null, sales: null, psales: null, est: null, tab: null, vmax: null, canal: null, atras: null, csa: null, careab: null, sitest: null, fcanal: null, ver45: null, noenv: null, am: null, amtodo: null, fpaso: null, tdeq: null, fddia: null, fdhasta: null, fddias: null, fdpaso: null, fdvista: null, fdbill: null, wdeq: null, siteall: null, sitepaso: null, sitequedo: null, difest: null, siteorig: null };
+  const DEFAULTS = { scope: 'g:interesan', etapa: null, seg: null, bloque: null, mr: null, vista: null, sales: null, psales: null, est: null, tab: null, vmax: null, canal: null, atras: null, csa: null, careab: null, eleg: null, sitest: null, fcanal: null, ver45: null, noenv: null, am: null, amtodo: null, fpaso: null, tdeq: null, fddia: null, fdhasta: null, fddias: null, fdpaso: null, fdvista: null, fdbill: null, wdeq: null, siteall: null, sitepaso: null, sitequedo: null, difest: null, siteorig: null };
   const DATA = { contratos: [], partners_sales: [], site_sesiones: [], site_errores: [], site_solicitudes: [] };
   // Contratos tal cual llegan; DATA.contratos es la vista según "Último estado / Máximo alcanzado" y el canal
   let RAW = [];
@@ -1085,6 +1085,10 @@ window.dash = (() => {
       <button class="wp-btn wp-est" data-est="creada" aria-pressed="false">Wallet creada</button>
       <button class="wp-btn wp-est" data-est="onbnw" aria-pressed="false" title="Terminaron el onboarding (cuenta IN_PROCESS) y la wallet no se creó: el motivo del KYC sale en Diagnóstico motivo">Onboarding completed sin wallet</button>
       <button class="wp-btn wp-est" data-est="inactivo" aria-pressed="false">Inactivos</button>
+      <span class="wp-bar-l" style="margin-left:6px">Elegibilidad:</span>
+      <button class="wp-btn wp-eleg" data-eleg="" aria-pressed="false">Todos</button>
+      <button class="wp-btn wp-eleg" data-eleg="si" aria-pressed="false" title="Al menos un local en ON_LINE o RETENTION">Elegibles</button>
+      <button class="wp-btn wp-eleg" data-eleg="no" aria-pressed="false" title="Ningún local en ON_LINE ni RETENTION">No elegibles</button>
       <button class="wp-btn wp-difest" aria-pressed="false" title="Billings cuyo Estado actual es distinto del Último estado (la caja amarilla)"><span class="wp-amar"></span>Solo amarillos (<span data-draw="difest_n">—</span>)</button>
       <button class="wp-btn wp-etapa-x" hidden>Filtro: <span data-draw="etapa_name">—</span> ×</button>
       <input class="wp-search" type="search" placeholder="Buscar billing, CUIT, razón social o AM" aria-label="Buscar">
@@ -1250,7 +1254,7 @@ window.dash = (() => {
         : p.est === 'onbnw' ? (r.estado !== 'inactivo' && Number(r.wallet_creada) === 0 && Number(r.etapa_num) === 16) : true);
       const difOk = (r) => !p.difest || (r.etapa || '') !== (r.etapa_ult || r.etapa || '');   // amarillo: el estado actual cambió respecto del último estado
       return d.data.filter((r) => estOk(r) && difOk(r) && WP.inScope(r, s) &&
-        (!p.mr || r.money_retention === 'SI') && (!p.sales || (src === 'partners' ? WP.SC.includes(r.sales_status) : r.contacto_sales === 'SI')) &&
+        (!p.mr || r.money_retention === 'SI') && (!p.eleg || (p.eleg === 'no') === (r.no_elegible === 'SI')) && (!p.sales || (src === 'partners' ? WP.SC.includes(r.sales_status) : r.contacto_sales === 'SI')) &&
         (!p.psales || (r.sales_status || 'Sin asignar') === p.psales) &&
         (!hasE || Number(r.etapa_num) === Number(p.etapa)) && (!p.seg || r.segmento === p.seg) && (!p.bloque || r.bloque === p.bloque) && (!p.comp || r.compliance_estado === p.comp) && (!p.careab || WP.careAb(r, p.careab)) && (!p.sitest || (Number(r.etapa_num) === 3 && r.site_estado === p.sitest)) && (!p.noenv || r.no_enviado === 'SI') && (!p.am || WP.amKey(r) === p.am) && (!p.fpaso || !WP.FPRED[p.fpaso] || WP.FPRED[p.fpaso](r)) && (!p.atras || r.volvio_atras === 'SI') && (!p.csa || r.care_sin_analisis === 'SI') &&
         (!q || [r.billing_id, r.razon_social, r.rut, r.account_owner, r.partner_id, r.partner_nombre].some((v) => String(v || '').toLowerCase().includes(q))
@@ -1435,7 +1439,7 @@ window.dash = (() => {
           out.push({ partner_id: pid, partner_nombre: x.partner_name || (principal ? (r.partner_principal || '') : ''), es_principal: principal ? 1 : 0,
             sales_status: x.sales_status || 'Sin asignar', sales_comentario: x.sales_comentario || '', tarea_cerrada: x.tarea_cerrada || '', partner_am: x.partner_am || '', partner_provincia: x.partner_provincia || '',
             billing_id: r.billing_id, rut: r.rut, razon_social: r.razon_social, grupo: r.grupo, wave: r.wave, estado: r.estado, partner_zona_account: r.partner_zona_account, partner_equipo: r.partner_equipo, city: r.city, es_multipartner: r.es_multipartner, email_duplicado: r.email_duplicado, etapa_num: r.etapa_num, etapa: r.etapa, bloque: r.bloque, etapa_ult: r.etapa_ult, etapa_max: r.etapa_max, volvio_atras: r.volvio_atras, care_sin_analisis: r.care_sin_analisis, site_estado: r.site_estado, bloque_ult: r.bloque_ult,
-            wallet_creada: r.wallet_creada, money_retention: r.money_retention, contacto_sales: r.contacto_sales, segmento: r.segmento, orders_sep: r.orders_sep, orders_oct: r.orders_oct,
+            wallet_creada: r.wallet_creada, money_retention: r.money_retention, no_elegible: r.no_elegible, elegibilidad: r.elegibilidad, contacto_sales: r.contacto_sales, segmento: r.segmento, orders_sep: r.orders_sep, orders_oct: r.orders_oct,
             account_owner: x.partner_am || r.account_owner, am_o_medra: r.am_o_medra, email: r.email, telefono: r.telefono, fecha_enforcement: r.fecha_enforcement });
         });
       });
@@ -1840,6 +1844,7 @@ window.dash = (() => {
   }));
   document.querySelectorAll('.wp-tab').forEach((b) => b.addEventListener('click', () => dash.setParams({ tab: b.dataset.tab })));
   document.querySelectorAll('.wp-seg').forEach((b) => b.addEventListener('click', () => dash.setParams({ seg: b.dataset.seg || null })));
+  document.querySelectorAll('.wp-eleg').forEach((b) => b.addEventListener('click', () => dash.setParams({ eleg: b.dataset.eleg || null })));
   document.querySelectorAll('.wp-etapa-x').forEach((b) => b.addEventListener('click', () => dash.setParams({ etapa: null, bloque: null, sales: null, psales: null, comp: null, careab: null, atras: null, csa: null, sitest: null, noenv: null, am: null, fpaso: null })));
   document.querySelectorAll('.wp-vmax').forEach((b) => b.addEventListener('click', () => dash.setParams({ vmax: b.dataset.v ? true : null, etapa: null, bloque: null })));
   // Funnel por día: elegir día
@@ -1960,6 +1965,7 @@ window.dash = (() => {
     document.querySelectorAll('.wp-btn-mr').forEach((b) => b.setAttribute('aria-pressed', String(!!p.mr === !!b.dataset.mr)));
     document.querySelectorAll('.wp-wc-mr').forEach((b) => { b.classList.toggle('wp-on', !!p.mr && s === 'g:interesan'); b.setAttribute('aria-pressed', String(!!p.mr && s === 'g:interesan')); });
     document.querySelectorAll('.wp-seg').forEach((b) => b.setAttribute('aria-pressed', String((p.seg || '') === b.dataset.seg)));
+    document.querySelectorAll('.wp-eleg').forEach((b) => b.setAttribute('aria-pressed', String((p.eleg || '') === b.dataset.eleg)));
     document.querySelectorAll('.wp-est').forEach((b) => b.setAttribute('aria-pressed', String((p.est || '') === b.dataset.est)));
     const v = WP.vista();
     document.querySelectorAll('.wp-vista').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.v === v)));

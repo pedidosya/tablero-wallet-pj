@@ -2,6 +2,7 @@
 
 | Fecha | Qué cambió |
 | --- | --- |
+| 03/12 | Lista de seguimiento: filtro de Elegibilidad (Todos / Elegibles / No elegibles), también en la vista por partner. Solo Index.html |
 | 03/12 | Care (Code.gs 2026-12-03x): un caso abierto en Hero manda sobre análisis viejos cerrados (ej.: CUIT 30715074113, ON HOLD escalado partner, se veía cerrado fallido) |
 | 03/12 | Elegibilidad: columna nueva en la Lista y el Excel (Elegible / No elegible = ningún local en ON_LINE ni RETENTION). Solo informativa, siguen contando. Columna no_elegible en bq_tablero (parte 4) |
 | 03/12 | Lista de seguimiento (por billing y por partner): CUIT en rojo si el billing está en money retention. Solo Index.html |

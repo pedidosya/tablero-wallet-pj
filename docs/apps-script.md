@@ -50,7 +50,7 @@ El filtro de wave de arriba aplica a todas las solapas.
 | Estado del contrato | Prioritarias, alertas, total de wallets de todos los flows, funnels, cajas por paso, botón de abiertos en Care |
 | Site web | Funnel del site, dónde se quedaron, errores por paso, canal de origen |
 | Wallets por día | Real vs. plan semanal y wallets creadas por día |
-| Lista de seguimiento | Una fila por billing: paso, diagnóstico, horas en el estado, etiqueta Care, contactado por Care, DNI del RL, Excel. Búsqueda por billing, razón social o CUIT (sin puntos). CUIT en rojo = en money retention; columna Elegibilidad |
+| Lista de seguimiento | Una fila por billing: paso, diagnóstico, horas en el estado, etiqueta Care, contactado por Care, DNI del RL, Excel. Búsqueda por billing, razón social o CUIT (sin puntos). CUIT en rojo = en money retention; columna y filtro de Elegibilidad |
 | Funnel por día | Billings que llegaron a cada paso por día y cuánto tardaron (incluye carga de docs) |
 | AMs | Contacto y conversión por AM |
 | Diccionario | Cómo se arma cada paso y de qué tabla sale |
